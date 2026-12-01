@@ -6,7 +6,7 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
-## 1.0.3 — unreleased
+## 1.0.3 — 2026-12-01
 
 ### Fixed
 - **A device's tasks could stay missing until a restart.** If another device's log couldn't be opened once (for example a Box Drive placeholder that failed to download), ztodo still recorded its size and time, so it skipped that file until it changed again. A device that had stopped writing stayed invisible. Now an unreadable log is tried again on every reload.
