@@ -140,6 +140,10 @@ public:
 
     // Current values of the given fields (for undo); missing fields map to null.
     QJsonObject snapshot(const QString &kind, const QString &id, const QStringList &fields) const;
+    // snapshot() for an undo entry: a task's "anchor" is added whenever "due"
+    // is among the fields, since put() would otherwise derive the anchor from
+    // the restored date and a month-end task would lose its day.
+    QJsonObject undoSnapshot(const QString &kind, const QString &id, QStringList fields) const;
 
     // --- reads (merged, without deleted entities) ---
     QList<Task> tasks() const;       // by order; cached per revision (cheap to call)
@@ -190,7 +194,8 @@ private:
     };
 
     bool applyOp(const Op &op);
-    bool readFile(const QString &path, FileStamp *stamp);
+    // *opened is set to whether the file could be opened and read.
+    bool readFile(const QString &path, FileStamp *stamp, bool *opened);
     static FileStamp stampFor(const QString &path, qint64 consumed);
     void ensureCache() const;
     qint64 tick();

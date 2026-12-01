@@ -1,5 +1,6 @@
 // Storage: per-device op logs in a shared folder, merged last-writer-wins.
 // Two Store instances on one folder stand in for two devices syncing via Box.
+#include "Settings.hpp"
 #include "Store.hpp"
 #include "UndoStack.hpp"
 
@@ -659,6 +660,94 @@ private slots:
         u.push("3", {});
         QCOMPARE(u.size(), qsizetype(2));
         QCOMPARE(u.lastText(), QString("3"));
+    }
+
+    // A log that can't be opened once (a File Provider placeholder that
+    // failed to download, say) is read as soon as it can be, even though its
+    // size and time haven't changed since the failed attempt.
+    void unreadableLogIsReadOnceReadable()
+    {
+        QTemporaryDir tmp;
+        Store a;
+        QVERIFY(a.open(tmp.path(), "dev-a"));
+        const QString id = a.addTask(simple("late"));
+        const QString path = a.ownLogPath();
+        const QFileDevice::Permissions perms = QFile::permissions(path);
+        QVERIFY(QFile::setPermissions(path, QFileDevice::Permissions()));
+        {
+            QFile probe(path);
+            if (probe.open(QIODevice::ReadOnly)) {
+                QVERIFY(QFile::setPermissions(path, perms));
+                QSKIP("File permissions aren't enforced for this user");
+            }
+        }
+        Store b;
+        QVERIFY(b.open(tmp.path(), "dev-b"));
+        QVERIFY(b.tasks().isEmpty());
+        QVERIFY(QFile::setPermissions(path, perms)); // same size, same mtime
+        QVERIFY(b.reload());
+        Task t;
+        QVERIFY(b.task(id, &t));
+        QCOMPARE(t.title, QString("late"));
+    }
+
+    // Undoing a date change on a month-end task puts its anchor back too, so
+    // it still repeats on the 31st (MainWindow records undo with undoSnapshot).
+    void undoOfDateEditKeepsAnchor()
+    {
+        QTemporaryDir tmp;
+        Store s;
+        QVERIFY(s.open(tmp.path(), "me"));
+        Task t = simple("Pay card");
+        t.dueDate = QDate(2027, 1, 31);
+        t.recur = "every month";
+        const QString id = s.addTask(t);
+        s.complete(id, QDate(2027, 1, 31));
+        QVERIFY(s.task(id, &t));
+        QCOMPARE(t.dueDate, QDate(2027, 2, 28));
+
+        UndoStack u;
+        const QJsonObject before = s.undoSnapshot("task", id, {"due"});
+        QVERIFY(before.contains("anchor"));
+        QVERIFY(s.setTaskFields(id, {{"due", "2027-02-20"}}));
+        u.push("Change Date", {UndoStack::Change{"task", id, before}});
+        u.undo(&s);
+        QVERIFY(s.task(id, &t));
+        QCOMPARE(t.dueDate, QDate(2027, 2, 28));
+        s.complete(id, QDate(2027, 2, 28));
+        QVERIFY(s.task(id, &t));
+        QCOMPARE(t.dueDate, QDate(2027, 3, 31));
+
+        // Fields without "due" are left as asked.
+        QCOMPARE(s.undoSnapshot("task", id, {"title"}).keys(), QStringList{"title"});
+    }
+
+    void deviceIdFollowsTheMachine()
+    {
+        QTemporaryDir tmp;
+        const QString dir = tmp.path() + "/config";
+        const QString a = deviceIdIn(dir, "machine-a");
+        QVERIFY(!a.isEmpty());
+        QCOMPARE(deviceIdIn(dir, "machine-a"), a);
+        // The config folder copied to another machine (Migration Assistant,
+        // a restored backup): that machine gets an id of its own.
+        const QString b = deviceIdIn(dir, "machine-b");
+        QVERIFY(b != a);
+        QCOMPARE(deviceIdIn(dir, "machine-b"), b);
+        // Machine unknown: keep the id there is.
+        QCOMPARE(deviceIdIn(dir, QByteArray()), b);
+    }
+
+    void deviceIdFromBeforeTheMachineCheckIsKept()
+    {
+        QTemporaryDir tmp;
+        QFile f(tmp.path() + "/device-id");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("oldhost-12345678\n");
+        f.close();
+        QCOMPARE(deviceIdIn(tmp.path(), "machine-a"), QString("oldhost-12345678"));
+        QVERIFY(QFile::exists(tmp.path() + "/device-machine"));
+        QCOMPARE(deviceIdIn(tmp.path(), "machine-a"), QString("oldhost-12345678"));
     }
 
     void changedSignalOnExternalWrite()

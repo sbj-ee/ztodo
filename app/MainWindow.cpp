@@ -629,7 +629,7 @@ void MainWindow::editTask(const QString &id)
     if (f.isEmpty()) {
         return;
     }
-    const QJsonObject before = m_store->snapshot(kTask, id, f.keys());
+    const QJsonObject before = m_store->undoSnapshot(kTask, id, f.keys());
     if (m_store->setTaskFields(id, f)) {
         pushUndo(QStringLiteral("Edit"), {Change{kTask, id, before}});
         // Subtasks follow their parent to another project.
@@ -753,7 +753,7 @@ void MainWindow::moveTask(const QString &id, int delta)
 
 void MainWindow::setTaskField(const QString &id, const QString &field, const QJsonValue &value, const QString &undoText)
 {
-    const QJsonObject before = m_store->snapshot(kTask, id, {field});
+    const QJsonObject before = m_store->undoSnapshot(kTask, id, {field});
     if (m_store->setTaskFields(id, {{field, value}})) {
         pushUndo(undoText, {Change{kTask, id, before}});
         scheduleSync();
