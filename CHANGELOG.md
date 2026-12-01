@@ -6,6 +6,16 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
+## 1.0.3 — unreleased
+
+### Fixed
+- **A device's tasks could stay missing until a restart.** If another device's log couldn't be opened once (for example a Box Drive placeholder that failed to download), ztodo still recorded its size and time, so it skipped that file until it changed again. A device that had stopped writing stayed invisible. Now an unreadable log is tried again on every reload.
+- **Two Macs could end up sharing one log.** The device id lives in the config folder, which Migration Assistant or a restored backup copies to a new machine. Both machines then appended to the same log and some of their edits went unseen. The id is now tied to the machine it was made on (a hash of the machine's unique id in `device-machine`), and a copy on another machine gets a new id. An id from before this version is adopted by the first machine that runs 1.0.3 with it.
+- **Undoing a date change lost a monthly task's day.** Undoing an edit or "Change Date" on a task that repeats on the 31st (shown on the 28th in February) put the date back but reset its day to the 28th, so it stayed there. Undo now restores the anchor day with the date.
+
+### Added
+- Store tests for an unreadable log, the machine-bound device id, and undo of a date change on a month-end task.
+
 ## 1.0.2 — 2026-11-25
 
 ### Fixed

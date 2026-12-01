@@ -253,13 +253,21 @@ bool Store::reload()
         FileStamp st = it != m_stamps.cend() ? *it : FileStamp{};
         st.size = fi.size();
         st.mtime = fi.lastModified();
-        if (readFile(fi.filePath(), &st)) {
+        bool opened = false;
+        if (readFile(fi.filePath(), &st, &opened)) {
             any = true;
         }
-        m_stamps.insert(fi.filePath(), st);
         if (m_watcher && !m_watcher->files().contains(fi.filePath())) {
             m_watcher->addPath(fi.filePath());
         }
+        if (!opened) {
+            // Not readable right now (e.g. a File Provider placeholder that
+            // couldn't be fetched). Don't record its size and time, or the
+            // file would be skipped until it next changes: try again on the
+            // next reload.
+            continue;
+        }
+        m_stamps.insert(fi.filePath(), st);
     }
     if (any) {
         ++m_revision;
@@ -291,8 +299,9 @@ Store::FileStamp Store::stampFor(const QString &path, qint64 consumed)
     return st;
 }
 
-bool Store::readFile(const QString &path, FileStamp *stamp)
+bool Store::readFile(const QString &path, FileStamp *stamp, bool *opened)
 {
+    *opened = false;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         return false;
@@ -307,6 +316,10 @@ bool Store::readFile(const QString &path, FileStamp *stamp)
         return false;
     }
     const QByteArray all = f.readAll();
+    if (f.error() != QFileDevice::NoError) {
+        return false;
+    }
+    *opened = true;
     bool changedAny = false;
     qsizetype pos = 0;
     while (pos < all.size()) {
@@ -463,6 +476,14 @@ QJsonObject Store::snapshot(const QString &kind, const QString &id, const QStrin
         o.insert(name, e && e->f.contains(name) ? e->f.value(name).v : QJsonValue());
     }
     return o;
+}
+
+QJsonObject Store::undoSnapshot(const QString &kind, const QString &id, QStringList fields) const
+{
+    if (kind == kTask && fields.contains(kDue) && !fields.contains(kAnchor)) {
+        fields << kAnchor;
+    }
+    return snapshot(kind, id, fields);
 }
 
 QJsonObject Store::complete(const QString &taskId, const QDate &today, QList<FieldRestore> *other)

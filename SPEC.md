@@ -1,6 +1,6 @@
 # ztodo specification
 
-Version 1.0.2. This document describes what ztodo does and the rules it keeps.
+Version 1.0.3. This document describes what ztodo does and the rules it keeps.
 It is the reference for behaviour; [README.md](README.md) is the user guide,
 [docs/STORAGE.md](docs/STORAGE.md) the on-disk format in detail, and
 [docs/RELEASING.md](docs/RELEASING.md) the release process.
@@ -144,7 +144,12 @@ The full format is in [docs/STORAGE.md](docs/STORAGE.md). The rules that matter:
     line already applied**; if the 32 bytes before that offset have changed
     (the log was compacted or replaced) the whole file is read again.
 11. **Device id.** `<hostname>-<8 random chars>`, created on first run and stored
-    in `<config>/device-id`. It must never be copied to another machine.
+    in `<config>/device-id`. It must never be shared by two machines. (1.0.3) A
+    hash of the machine's unique id (`QSysInfo::machineUniqueId()`) is kept in
+    `<config>/device-machine`; if the config folder turns up on another machine
+    (Migration Assistant, a restored backup) that machine makes a new id. An id
+    with no `device-machine` file is adopted by the machine that first runs
+    1.0.3 with it; an unknown machine id keeps the existing id.
 
 ### Sync command (optional)
 
@@ -301,7 +306,7 @@ rows scale with it.
 | What | Where |
 |---|---|
 | Settings | `<config>/ztodo.ini` |
-| Device id | `<config>/device-id` |
+| Device id | `<config>/device-id`, `<config>/device-machine` |
 | Update state (last check, skipped version) | `<config>/update-state.ini` |
 | Instance lock | `<config>/ztodo.lock` |
 | Tasks (shared) | `<data folder>/devices/*.jsonl`, `<data folder>/ztodo.json` |

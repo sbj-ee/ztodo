@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
 
@@ -23,8 +24,14 @@ struct AppSettings {
 
 // This installation's id, created once: "<hostname>-<8 random chars>". It
 // names this device's log in the data folder, so it must never be shared by
-// two machines (don't copy ~/.config/ztodo between them).
+// two machines. The config folder does get copied (macOS Migration Assistant,
+// a restored backup), so the id is tied to the machine it was made on: a hash
+// of QSysInfo::machineUniqueId() is kept next to it in "device-machine", and
+// on any other machine a new id is made.
 QString deviceId();
+// deviceId() for a given config folder and machine id (tests). An empty
+// machine id (unknown) keeps whatever id the folder has.
+QString deviceIdIn(const QString &configFolder, const QByteArray &machineId);
 
 // Box folders that exist on this machine, best first:
 //   macOS: ~/Library/CloudStorage/Box-Box (Box Drive), ~/Box, ~/Box Sync

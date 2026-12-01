@@ -3,6 +3,7 @@
 #include "ConfigPaths.hpp"
 #include "Store.hpp"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -54,14 +55,50 @@ void AppSettings::save() const
 
 QString deviceId()
 {
-    const QString path = configDir() + QStringLiteral("/device-id");
+    return deviceIdIn(configDir(), QSysInfo::machineUniqueId());
+}
+
+QString deviceIdIn(const QString &configFolder, const QByteArray &machineId)
+{
+    const QString path = configFolder + QStringLiteral("/device-id");
+    const QString machinePath = configFolder + QStringLiteral("/device-machine");
+    // A hash, not the machine id itself: it only has to tell machines apart.
+    const QByteArray machine = machineId.isEmpty()
+        ? QByteArray()
+        : QCryptographicHash::hash(machineId, QCryptographicHash::Sha256).toHex().left(32);
+    auto recordMachine = [&] {
+        if (machine.isEmpty()) {
+            return;
+        }
+        QSaveFile out(machinePath);
+        if (out.open(QIODevice::WriteOnly)) {
+            out.write(machine + '\n');
+            out.commit();
+        }
+    };
+
+    QString id;
     QFile f(path);
     if (f.open(QIODevice::ReadOnly)) {
-        const QString id = QString::fromUtf8(f.readAll()).trimmed();
-        if (!id.isEmpty()) {
+        id = QString::fromUtf8(f.readAll()).trimmed();
+    }
+    if (!id.isEmpty()) {
+        if (machine.isEmpty()) {
+            return id; // can't tell which machine this is: keep the id
+        }
+        QFile m(machinePath);
+        const QByteArray recorded = m.open(QIODevice::ReadOnly) ? m.readAll().trimmed() : QByteArray();
+        if (recorded == machine) {
             return id;
         }
+        if (recorded.isEmpty()) {
+            // An id from before this check: adopt it for this machine.
+            recordMachine();
+            return id;
+        }
+        // Made on another machine and copied here: this one needs its own.
     }
+
     QString host = QSysInfo::machineHostName().toLower();
     QString clean;
     for (QChar c : host) {
@@ -73,13 +110,14 @@ QString deviceId()
     if (clean.isEmpty()) {
         clean = QStringLiteral("device");
     }
-    const QString id = clean + QLatin1Char('-') + newId().left(8).toLower();
-    QDir().mkpath(configDir());
+    id = clean + QLatin1Char('-') + newId().left(8).toLower();
+    QDir().mkpath(configFolder);
     QSaveFile out(path);
     if (out.open(QIODevice::WriteOnly)) {
         out.write(id.toUtf8() + '\n');
         out.commit();
     }
+    recordMachine();
     return id;
 }
 

@@ -16,7 +16,9 @@ the same file, and ztodo never gives them the chance.
 ## Device logs
 
 Each device has a random id, `<hostname>-<8 chars>`, created on first run and
-stored in `~/.config/ztodo/device-id`. It appends one JSON object per line to
+stored in `~/.config/ztodo/device-id` (since 1.0.3 tied to that machine by a
+hash of its unique id in `device-machine`, so a copied config folder gets a new
+id). It appends one JSON object per line to
 `devices/<id>.jsonl`:
 
 ```json
