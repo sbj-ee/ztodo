@@ -6,7 +6,7 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
-## 1.0.4 — unreleased
+## 1.0.4 — 2026-12-09
 
 ### Fixed
 - **Deleting a task that was its own parent hung ztodo.** A task whose parent is itself (possible in a log synced from another device, through corruption or a bad write) is shown at the top level, but deleting it walked its subtasks forever while building the undo step. Deleting now uses the same loop-safe walk as the store (`Store::subtree()`), and so does moving a task's subtasks to another project.
