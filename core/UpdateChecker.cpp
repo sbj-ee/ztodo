@@ -232,6 +232,7 @@ void UpdateDownloader::fetch(const ReleaseAsset &asset, const QString &path)
     }
     m_current = asset.name;
     m_blockedRedirect.clear();
+    m_writeError.clear();
     QNetworkRequest req = makeRequest(QUrl(asset.url), m_stallMs, "application/octet-stream");
     // Follow a redirect only to GitHub's release-asset hosts.
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
@@ -255,10 +256,22 @@ void UpdateDownloader::fetch(const ReleaseAsset &asset, const QString &path)
     connect(m_reply, &QNetworkReply::finished, this, &UpdateDownloader::onFinished);
 }
 
+bool UpdateDownloader::writeChunk(const QByteArray &data)
+{
+    if (!m_file || !m_writeError.isEmpty()) {
+        return false;
+    }
+    if (m_file->write(data) != data.size()) {
+        m_writeError = m_file->errorString();
+        return false;
+    }
+    return true;
+}
+
 void UpdateDownloader::onReadyRead()
 {
-    if (m_reply && m_file) {
-        m_file->write(m_reply->readAll());
+    if (m_reply && !writeChunk(m_reply->readAll())) {
+        m_reply->abort(); // finished() reports m_writeError
     }
 }
 
@@ -301,6 +314,12 @@ void UpdateDownloader::onFinished()
         fail(QStringLiteral("Download cancelled."));
         return;
     }
+    // Before the network error check: a write failure aborts the reply.
+    if (!m_writeError.isEmpty()) {
+        fail(QStringLiteral("Couldn't save the download of %1 to %2 (%3). Is the disk full?")
+                 .arg(m_current, QDir::toNativeSeparators(m_dir), m_writeError));
+        return;
+    }
     if (reply->error() != QNetworkReply::NoError || status >= 400) {
         QString why;
         if (status == 404) {
@@ -313,7 +332,14 @@ void UpdateDownloader::onFinished()
         fail(why);
         return;
     }
-    m_file->write(reply->readAll());
+    if (!writeChunk(reply->readAll()) || !m_file->flush()) {
+        if (m_writeError.isEmpty()) {
+            m_writeError = m_file->errorString();
+        }
+        fail(QStringLiteral("Couldn't save the download of %1 to %2 (%3). Is the disk full?")
+                 .arg(m_current, QDir::toNativeSeparators(m_dir), m_writeError));
+        return;
+    }
     m_file->close();
     auto readBack = [](const QString &path) {
         QFile f(path);

@@ -38,6 +38,11 @@ public:
     // Adds a task from quick-add text (with the current view's defaults).
     QString addFromText(const QString &text);
     void toggleComplete(const QString &taskId);
+    // Saves an edited task (the Edit dialog's result); subtasks follow it to a
+    // new project. One undo step, one changed().
+    void saveTask(const QString &id, const Task &edited);
+    void deleteTask(const QString &id);        // with its subtasks; undoable
+    void moveTask(const QString &id, int delta); // among its siblings in a manual-order view
     void undo();
     bool canUndo() const { return m_undo.canUndo(); }
     void runSyncCommand();
@@ -63,8 +68,6 @@ private:
     QString currentTaskId() const;
     void editTask(const QString &id);
     void addSubtask(const QString &parentId);
-    void deleteTask(const QString &id);
-    void moveTask(const QString &id, int delta);
     void setTaskField(const QString &id, const QString &field, const QJsonValue &value, const QString &undoText);
     void taskContextMenu(const QPoint &pos);
     void navContextMenu(const QPoint &pos);

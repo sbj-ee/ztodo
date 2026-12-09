@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QRandomGenerator>
 #include <QSaveFile>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
 
@@ -551,17 +552,7 @@ bool Store::remove(const QString &kind, const QString &id)
 {
     // The entity and (for a task) all its subtasks, written as one batch so
     // listeners rebuild once.
-    QStringList ids{id};
-    if (kind == kTask) {
-        ensureCache();
-        for (qsizetype i = 0; i < ids.size(); ++i) { // ids grows while we walk it
-            for (const Task &c : m_childCache.value(ids.at(i))) {
-                if (!ids.contains(c.id)) {
-                    ids << c.id;
-                }
-            }
-        }
-    }
+    const QStringList ids = kind == kTask ? subtree(id) : QStringList{id};
     QJsonObject f;
     f.insert(kDeleted, true);
     beginBatch();
@@ -711,6 +702,22 @@ QList<Task> Store::children(const QString &parentId) const
 {
     ensureCache();
     return m_childCache.value(parentId);
+}
+
+QStringList Store::subtree(const QString &taskId) const
+{
+    ensureCache();
+    QStringList ids{taskId};
+    QSet<QString> seen{taskId};
+    for (qsizetype i = 0; i < ids.size(); ++i) { // ids grows while we walk it
+        for (const Task &c : m_childCache.value(ids.at(i))) {
+            if (!seen.contains(c.id)) {
+                seen.insert(c.id);
+                ids << c.id;
+            }
+        }
+    }
+    return ids;
 }
 
 bool Store::task(const QString &id, Task *out) const

@@ -58,7 +58,11 @@ private slots:
         Task b = mk("b", "B", 2);
         b.parent = "a";
         const QList<Row> rows = buildRows({a, b}, {ViewKind::Inbox, {}, {}}, kToday);
-        QVERIFY(rows.size() <= 2);
+        // Neither has a root above it; the loop is shown, not hidden.
+        QCOMPARE(shape(rows), (QStringList{"A", "  B"}));
+        Task self = mk("s", "Self", 3);
+        self.parent = "s";
+        QCOMPARE(shape(buildRows({self}, {ViewKind::Inbox, {}, {}}, kToday)), QStringList{"Self"});
     }
 
     void todayOverdueFirst()
