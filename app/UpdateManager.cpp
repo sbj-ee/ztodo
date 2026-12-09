@@ -2,6 +2,7 @@
 
 #include "Settings.hpp"
 #include "UpdateDialog.hpp"
+#include "UpdateInstall.hpp"
 #include "version.hpp"
 
 #include <QApplication>
@@ -20,9 +21,8 @@ namespace ztodo {
 
 namespace {
 const QString kInstalledBinary = QStringLiteral("/usr/bin/ztodo");
-// Absolute paths: never whatever "pkexec"/"apt" $PATH finds first.
+// Absolute path: never whatever "pkexec" $PATH finds first.
 const QString kPkexec = QStringLiteral("/usr/bin/pkexec");
-const QString kApt = QStringLiteral("/usr/bin/apt");
 } // namespace
 
 UpdateManager &UpdateManager::instance()
@@ -61,9 +61,9 @@ void UpdateManager::setStage(Stage s)
     }
 }
 
-QStringList UpdateManager::installCommand(const QString &debPath)
+QStringList UpdateManager::installCommand(const QString &tag, const QString &downloadDir)
 {
-    return {kPkexec, kApt, QStringLiteral("install"), QStringLiteral("-y"), QFileInfo(debPath).absoluteFilePath()};
+    return {kPkexec, updatehelper::installedPath(), tag, QFileInfo(downloadDir).absoluteFilePath()};
 }
 
 QString UpdateManager::stageVerifiedPackage(const QString &path, const QString &sha256, QTemporaryDir &into,
@@ -290,6 +290,9 @@ QString UpdateManager::replaceBundleFromDmg(const QString &dmg, const QString &b
 
 void UpdateManager::runInstaller()
 {
+#if defined(Q_OS_MACOS)
+    // Re-check the package in a folder of its own before replacing the app.
+    // (On Linux ztodo-update-helper does this, as root, from the signature up.)
     m_installDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + QStringLiteral("/ztodo-install-XXXXXX"));
     QString stageError;
     const QString staged = stageVerifiedPackage(m_pkgPath, m_downloader->verifiedSha256(), *m_installDir, &stageError);
@@ -302,7 +305,6 @@ void UpdateManager::runInstaller()
         return;
     }
     setStage(Stage::Installing);
-#if defined(Q_OS_MACOS)
     const QString bundle = runningBundle();
     if (bundle.isEmpty()) {
         fallback(QStringLiteral("This ztodo isn't running from an app bundle, so it can't replace itself."));
@@ -323,13 +325,21 @@ void UpdateManager::runInstaller()
                      .arg(QCoreApplication::applicationFilePath()));
         return;
     }
-    const QStringList cmd = installCommand(staged);
-    if (!QFileInfo(cmd.at(0)).isExecutable() || !QFileInfo(cmd.at(1)).isExecutable()) {
-        fallback(QStringLiteral("pkexec or apt isn't available, so the package can't be installed from here."));
+    setStage(Stage::Installing);
+    if (!QFileInfo(kPkexec).isExecutable()) {
+        fallback(QStringLiteral("pkexec isn't available, so the package can't be installed from here."));
         return;
     }
+    // pkexec runs whatever it is given as root: only the helper the .deb installed.
+    QString helperProblem;
+    if (!updatehelper::isTrustedHelper(updatehelper::installedPath(), &helperProblem)) {
+        fallback(QStringLiteral("The update helper can't be used (%1), so the package can't be installed from here.")
+                     .arg(helperProblem));
+        return;
+    }
+    const QStringList cmd = installCommand(m_release.tag, QFileInfo(m_pkgPath).absolutePath());
     m_progress = new QProgressDialog(QStringLiteral("Installing %1…\nEnter your password in the system prompt.")
-                                         .arg(QFileInfo(staged).fileName()),
+                                         .arg(QFileInfo(m_pkgPath).fileName()),
                                      QString(), 0, 0, m_parent);
     m_progress->setObjectName(QStringLiteral("updateProgress"));
     m_progress->setWindowTitle(QStringLiteral("Updating ztodo"));
@@ -339,7 +349,7 @@ void UpdateManager::runInstaller()
     m_progress->open();
 
     m_installer = new QProcess(this);
-    m_installer->setWorkingDirectory(m_installDir->path());
+    m_installer->setWorkingDirectory(QFileInfo(m_pkgPath).absolutePath());
     m_installer->setProcessChannelMode(QProcess::MergedChannels);
     connect(m_installer, &QProcess::finished, this,
             [this](int code, QProcess::ExitStatus st) { onInstallerFinished(code, st == QProcess::CrashExit); });
@@ -365,15 +375,27 @@ void UpdateManager::onInstallerFinished(int exitCode, bool crashed)
     }
     if (crashed || exitCode != 0) {
         QString why;
-        if (exitCode == 126) {
+        bool showOutput = true;
+        if (crashed) {
+            why = QStringLiteral("The installer stopped unexpectedly, so the update may not be installed.");
+        } else if (exitCode == 126) {
             why = QStringLiteral("The password prompt was dismissed, so nothing was installed.");
+            showOutput = false;
         } else if (exitCode == 127) {
             why = QStringLiteral("Not authorised to install packages (pkexec exit 127).");
+            showOutput = false;
+        } else if (exitCode == updatehelper::NotVerified) {
+            why = QStringLiteral("Checked again as administrator, the package could not be verified, so nothing "
+                                 "was installed.");
+        } else if (exitCode == updatehelper::NotNewer) {
+            why = QStringLiteral("The package is not newer than the installed ztodo, so nothing was installed.");
+        } else if (exitCode == updatehelper::InstallFailed) {
+            why = QStringLiteral("apt-get couldn't install the package.");
         } else {
-            why = QStringLiteral("apt couldn't install the package (exit %1).").arg(exitCode);
-            if (!output.isEmpty()) {
-                why += QLatin1Char('\n') + output.right(600);
-            }
+            why = QStringLiteral("The update helper failed (exit %1), so nothing was installed.").arg(exitCode);
+        }
+        if (showOutput && !output.isEmpty()) {
+            why += QLatin1Char('\n') + output.right(600);
         }
         fallback(why);
         return;

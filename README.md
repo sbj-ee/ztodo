@@ -7,9 +7,9 @@ A [Todoist](https://todoist.com)-style to-do app for **Linux (amd64)** and
 folder on **Box**, so every Mac and Linux machine you use sees the same list,
 with no account or server besides Box.
 
-**1.0.4** — Inbox, Today, Upcoming, projects, labels, priorities, subtasks,
+**1.0.5** — Inbox, Today, Upcoming, projects, labels, priorities, subtasks,
 recurring tasks, natural-language quick add, search, undo, due-time reminders, productivity stats, light and dark themes, and
-signed in-app updates. The version is shown in the window title (`ztodo 1.0.4 — Today`). Release history: [CHANGELOG.md](CHANGELOG.md).
+signed in-app updates. The version is shown in the window title (`ztodo 1.0.5 — Today`). Release history: [CHANGELOG.md](CHANGELOG.md).
 
 Current release: **1.0.4**
 
@@ -40,7 +40,8 @@ Current release: **1.0.4**
   from the synced folder, so every device shows the same history.
 - **Undo** for everything: complete, delete, edit, move, projects.
 - **Signed auto-update:** checks GitHub once a day (optional). On Linux it
-  installs the new `.deb` with `pkexec apt`; on macOS it replaces `ztodo.app`
+  installs the new `.deb` through `pkexec` and a small helper that checks the
+  package again as administrator before running `apt-get`; on macOS it replaces `ztodo.app`
   in place. Nothing is installed unless the release's `SHA256SUMS` carries a
   valid minisign signature from the key built into the app.
 - **Reminders:** a desktop notification when a task with a time is due (optionally

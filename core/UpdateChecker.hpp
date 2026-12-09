@@ -73,6 +73,11 @@ public:
     void cancel();
     bool isRunning() const { return m_reply != nullptr; }
     void setStallTimeoutMs(int ms) { m_stallMs = ms; }
+    // No asset may be larger than this, and none larger than the size the
+    // release lists for it (GitHub's "size" is exact).
+    static constexpr qint64 kMaxAssetBytes = qint64(512) * 1024 * 1024;
+    // Most bytes accepted for `asset`.
+    static qint64 limitFor(const ReleaseAsset &asset);
     // After a successful finished(): the package's SHA-256 from the signed
     // SHA256SUMS (held in memory, for re-checking right before install).
     QString verifiedSha256() const { return m_verifiedSha; }
@@ -103,6 +108,9 @@ private:
     QString m_tag;     // release tag, e.g. "v1.6.2" (signed comment, asset URLs)
     QString m_blockedRedirect; // set when a redirect left GitHub's asset hosts
     QString m_writeError;      // set when the download couldn't be written (disk full?)
+    qint64 m_received = 0;     // bytes of the current asset written so far
+    qint64 m_limit = 0;        // most bytes the current asset may have
+    bool m_tooLarge = false;   // the asset outgrew m_limit
     int m_stage = 0;   // 0 idle, 1 SHA256SUMS, 2 SHA256SUMS.minisig, 3 package
     int m_stallMs = 30000;
     bool m_cancelled = false;

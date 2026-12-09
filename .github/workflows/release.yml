@@ -5,7 +5,7 @@
 #
 # In-app updater:
 #   Linux: downloads SHA256SUMS + .minisig (signature checked) + ztodo_<version>_amd64.deb,
-#          pkexec apt install
+#          then pkexec ztodo-update-helper verifies them again as root and runs apt-get
 #   macOS: downloads SHA256SUMS + .minisig + ztodo-<version>-Darwin.dmg, mounts it and
 #          replaces the running ztodo.app with the new one.
 name: Release
@@ -75,6 +75,8 @@ jobs:
           test -f "$deb"
           dpkg-deb -I "$deb"
           dpkg-deb -c "$deb" | grep -q './usr/bin/ztodo$'
+          dpkg-deb -c "$deb" | grep -qE '^-rwxr-xr-x root/root .* ./usr/libexec/ztodo/ztodo-update-helper$'
+          dpkg-deb -c "$deb" | grep -qE '^drwxr-xr-x root/root .* ./usr/libexec/ztodo/$'
           sha256sum "$deb" > SHA256SUMS.linux
           cat SHA256SUMS.linux
 

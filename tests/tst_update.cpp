@@ -3,6 +3,7 @@
 #include "Sodium.hpp"
 #include "Update.hpp"
 #include "UpdateChecker.hpp"
+#include "UpdateInstall.hpp"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -21,6 +22,7 @@
 #if defined(Q_OS_UNIX)
 #include <csignal>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #endif
 
 using namespace ztodo;
@@ -117,6 +119,23 @@ ReleaseInfo serveRelease(MockReleaseServer &server, const TestSigner &signer, co
         r.assets << ReleaseAsset{it.key(), server.base() + path, it.value().size()};
     }
     return r;
+}
+// A downloaded release for updatehelper::stageRelease(): SHA256SUMS signed
+// for `signedTag`, its signature, and ztodo_<version>_amd64.deb.
+void writeReleaseFolder(const QString &dir, const TestSigner &signer, const QString &version,
+                        const QString &signedTag, const QByteArray &package)
+{
+    const QString deb = QStringLiteral("ztodo_%1_amd64.deb").arg(version);
+    const QByteArray sums =
+        QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex() + "  " + deb.toUtf8() + "\n";
+    auto put = [&dir](const QString &name, const QByteArray &bytes) {
+        QFile f(QDir(dir).filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    };
+    put(QStringLiteral("SHA256SUMS"), sums);
+    put(QStringLiteral("SHA256SUMS.minisig"), signer.sign(sums, expectedSignedComment(signedTag).toUtf8()));
+    put(deb, package);
 }
 } // namespace
 
@@ -269,6 +288,131 @@ private slots:
         QVERIFY2(!error.contains(QStringLiteral("checksum")), qPrintable(error));
         QVERIFY(QDir(dir.path()).entryList({QStringLiteral("ztodo*")}, QDir::Files).isEmpty()); // partial file removed
 #endif
+    }
+
+    void downloadStopsAtListedSize()
+    {
+        MockReleaseServer server;
+        QVERIFY(server.listen());
+        TestSigner signer;
+        setUpdateSigningPublicKeyForTests(signer.publicKey());
+        setReleaseAssetBaseForTests(server.base());
+        ReleaseInfo r = serveRelease(server, signer, QByteArray(64 * 1024, 'p'));
+        for (ReleaseAsset &a : r.assets) {
+            if (a.name.endsWith(QLatin1String(".deb")) || a.name.endsWith(QLatin1String(".dmg"))) {
+                a.size = 1000; // the server sends 64 KiB
+            }
+        }
+        QTemporaryDir dir;
+        UpdateDownloader dl;
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        dl.start(r, dir.path());
+        const bool finished = done.wait(10000);
+        setReleaseAssetBaseForTests({});
+        setUpdateSigningPublicKeyForTests({});
+        QVERIFY(finished);
+        QVERIFY(!done.at(0).at(0).toBool());
+        const QString error = done.at(0).at(2).toString();
+        QVERIFY2(error.contains(QStringLiteral("larger than the 1000 bytes")), qPrintable(error));
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"x", "u", 0}), UpdateDownloader::kMaxAssetBytes);
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"x", "u", qint64(1) << 40}), UpdateDownloader::kMaxAssetBytes);
+    }
+
+    // The root helper re-verifies everything from the signature up, on copies
+    // in a folder the caller can't touch, and refuses downgrades.
+    void helperStagesOnlyVerifiedNewerReleases()
+    {
+        TestSigner signer;
+        setUpdateSigningPublicKeyForTests(signer.publicKey());
+        const QByteArray package(32 * 1024, 'd');
+        QTemporaryDir from;
+        auto stage = [&](const QString &tag, const QString &installed) {
+            QTemporaryDir into;
+            into.setAutoRemove(true);
+            const updatehelper::Staged st = updatehelper::stageRelease(from.path(), tag, installed, into.path());
+            QByteArray copy;
+            if (st.ok()) {
+                QFile f(st.debPath);
+                if (f.open(QIODevice::ReadOnly)) {
+                    copy = f.readAll();
+                }
+                if (!st.debPath.startsWith(into.path() + QLatin1Char('/'))) {
+                    copy.clear();
+                }
+            }
+            return std::make_pair(st, copy);
+        };
+
+        writeReleaseFolder(from.path(), signer, "9.0.0", "v9.0.0", package);
+        auto [ok, copy] = stage("v9.0.0", "1.0.4");
+        QVERIFY2(ok.ok(), qPrintable(ok.error));
+        QCOMPARE(copy, package);
+
+        // Not newer than what is installed, including an old signed release.
+        QCOMPARE(stage("v9.0.0", "9.0.0").first.exit, int(updatehelper::NotNewer));
+        QCOMPARE(stage("v9.0.0", "10.0.0").first.exit, int(updatehelper::NotNewer));
+        QCOMPARE(stage("v9.0.0", "").first.exit, int(updatehelper::NotNewer));
+
+        // Signed for another tag: refused, even though the signature is valid.
+        QCOMPARE(stage("v9.0.1", "1.0.4").first.exit, int(updatehelper::NotVerified));
+        QCOMPARE(stage("../../etc", "1.0.4").first.exit, int(updatehelper::NotVerified));
+
+        // A package changed after download.
+        {
+            QFile f(QDir(from.path()).filePath("ztodo_9.0.0_amd64.deb"));
+            QVERIFY(f.open(QIODevice::Append));
+            f.write("x");
+        }
+        auto tampered = stage("v9.0.0", "1.0.4").first;
+        QCOMPARE(tampered.exit, int(updatehelper::NotVerified));
+        QVERIFY2(tampered.error.contains("SHA-256"), qPrintable(tampered.error));
+
+        // Signed by another key.
+        TestSigner other;
+        writeReleaseFolder(from.path(), other, "9.0.0", "v9.0.0", package);
+        QCOMPARE(stage("v9.0.0", "1.0.4").first.exit, int(updatehelper::NotVerified));
+
+#if defined(Q_OS_UNIX)
+        // Not a regular file: a link (to the real package, even) or a FIFO.
+        writeReleaseFolder(from.path(), signer, "9.0.0", "v9.0.0", package);
+        const QString deb = QDir(from.path()).filePath("ztodo_9.0.0_amd64.deb");
+        QVERIFY(QFile::rename(deb, deb + ".real"));
+        QVERIFY(QFile::link(deb + ".real", deb));
+        QCOMPARE(stage("v9.0.0", "1.0.4").first.exit, int(updatehelper::NotVerified));
+        QVERIFY(QFile::remove(deb));
+        QCOMPARE(::mkfifo(QFile::encodeName(deb).constData(), 0600), 0);
+        QCOMPARE(stage("v9.0.0", "1.0.4").first.exit, int(updatehelper::NotVerified)); // and doesn't hang
+        QVERIFY(QFile::remove(deb));
+        QCOMPARE(stage("v9.0.0", "1.0.4").first.exit, int(updatehelper::NotVerified)); // missing
+#endif
+        setUpdateSigningPublicKeyForTests({});
+    }
+
+    void helperMustBeRootOwned()
+    {
+        QVERIFY(!updatehelper::isTrustedHelper("/nonexistent/ztodo-update-helper"));
+        QTemporaryDir dir;
+        const QString mine = QDir(dir.path()).filePath("helper");
+        QFile f(mine);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+        QFile::setPermissions(mine, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QString why;
+        if (QFileInfo(mine).ownerId() != 0) { // tests don't run as root
+            QVERIFY(!updatehelper::isTrustedHelper(mine, &why));
+            QVERIFY2(why.contains("root"), qPrintable(why));
+        }
+#if defined(Q_OS_UNIX)
+        // A real root-owned executable in a root-owned folder passes.
+        if (QFileInfo("/bin/sh").canonicalFilePath() != QString() && QFileInfo(QFileInfo("/bin/sh").canonicalFilePath()).ownerId() == 0) {
+            QVERIFY2(updatehelper::isTrustedHelper(QFileInfo("/bin/sh").canonicalFilePath(), &why), qPrintable(why));
+        }
+        // ... but not through a link to it.
+        const QString link = QDir(dir.path()).filePath("link");
+        QVERIFY(QFile::link("/bin/sh", link));
+        QVERIFY(!updatehelper::isTrustedHelper(link));
+#endif
+        QCOMPARE(updatehelper::installedPath(), QString("/usr/libexec/ztodo/ztodo-update-helper"));
     }
 
     void builtInKeyParses()

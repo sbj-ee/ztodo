@@ -15,7 +15,13 @@ set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Todoist-style task manager for Linux and 
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
 
 if(UNIX AND NOT APPLE)
+  # 0755 folders whatever the build machine's umask: the updater only trusts a
+  # helper in a folder no one but root can write (core/UpdateInstall.cpp).
+  set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+      OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
   install(TARGETS ztodo RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  # Must be /usr/libexec/ztodo/ (core/UpdateInstall.cpp, installedPath()).
+  install(TARGETS ztodo-update-helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/ztodo)
   install(FILES ${CMAKE_SOURCE_DIR}/packaging/ztodo.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES ${CMAKE_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ztodo RENAME copyright)
   install(FILES ${CMAKE_SOURCE_DIR}/assets/ztodo.svg
@@ -33,7 +39,8 @@ if(UNIX AND NOT APPLE)
   set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "${CPACK_PACKAGE_HOMEPAGE_URL}")
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
   set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-wayland, libsodium23")
-  # Help > Check for Updates installs through `pkexec apt install`; rclone
+  # Help > Check for Updates installs through pkexec and ztodo-update-helper
+  # (which runs apt-get); rclone
   # is how ~/Box is synced on Linux (see README).
   set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "pkexec | policykit-1")
   set(CPACK_DEBIAN_PACKAGE_SUGGESTS "rclone")

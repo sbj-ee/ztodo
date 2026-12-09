@@ -23,7 +23,9 @@ namespace ztodo {
 //   check GitHub's latest release -> offer (Install / Later / Skip)
 //   -> download SHA256SUMS + SHA256SUMS.minisig, verify the signature against
 //      the key compiled in, download the package, verify its SHA-256
-//   -> Linux: pkexec apt install ./ztodo_<v>_amd64.deb
+//   -> Linux: pkexec ztodo-update-helper <tag> <download folder>, which copies
+//      the files somewhere only root can write, verifies them again from the
+//      signature up, refuses a downgrade and runs apt-get (UpdateInstall.hpp)
 //      macOS: mount the .dmg, copy ztodo.app over the running bundle
 //   -> offer to restart.
 // Anything that can't be done automatically falls back to the verified
@@ -45,7 +47,8 @@ public:
     UpdateChecker *checker() const { return m_checker; }
     void setCurrentVersionForTests(const QString &v) { m_currentVersion = v; }
 
-    static QStringList installCommand(const QString &debPath);
+    // Linux: the pkexec command line that installs the release downloaded to downloadDir.
+    static QStringList installCommand(const QString &tag, const QString &downloadDir);
     static QString stageVerifiedPackage(const QString &path, const QString &sha256, QTemporaryDir &into,
                                         QString *error);
 #if defined(Q_OS_MACOS)

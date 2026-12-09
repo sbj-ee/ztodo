@@ -64,8 +64,9 @@ UpdateDialog::UpdateDialog(const ReleaseInfo &release, const QString &currentVer
                                     "replaces <tt>ztodo.app</tt> with the new version.</small>")
                          .arg(pkg->name.toHtmlEscaped()));
 #else
-        how->setText(QStringLiteral("<small>Install downloads %1 and the signed SHA256SUMS, checks the signature and the SHA256, then runs "
-                                    "<tt>pkexec apt install</tt> (you'll be asked for your password).</small>")
+        how->setText(QStringLiteral("<small>Install downloads %1 and the signed SHA256SUMS, checks the signature and the SHA256, then "
+                                    "installs it with <tt>apt-get</tt> (you'll be asked for your password, and the "
+                                    "package is checked again as administrator first).</small>")
                          .arg(pkg->name.toHtmlEscaped()));
 #endif
     } else {

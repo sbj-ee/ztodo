@@ -10,7 +10,6 @@
 
 #include <QApplication>
 #include <QDir>
-#include <QFileInfo>
 #include <QIcon>
 #include <QLockFile>
 #include <QMessageBox>
@@ -76,10 +75,14 @@ int main(int argc, char *argv[])
         welcome = true;
     }
 
-    // Keep this device's log small: drop edits that newer ones replaced.
-    if (QFileInfo(store.ownLogPath()).size() > 256 * 1024) {
-        store.compactOwnLog();
-    }
+    // Keep this device's log small: drop edits that newer ones replaced. At
+    // startup, and every few hours for a ztodo that stays open for weeks.
+    constexpr qint64 kCompactOver = 256 * 1024;
+    store.compactOwnLogIfOver(kCompactOver);
+    QTimer compactTimer;
+    compactTimer.setInterval(6 * 60 * 60 * 1000);
+    QObject::connect(&compactTimer, &QTimer::timeout, &store, [&store] { store.compactOwnLogIfOver(kCompactOver); });
+    compactTimer.start();
 
     ztodo::MainWindow w(&store);
     w.show();

@@ -96,7 +96,7 @@ struct Label {
 };
 
 QString parseDueInto(const QString &s, QDate *date, QTime *time); // inverse of dueString(); returns s
-QString newId(); // random 128-bit id, url-safe
+QString newId(); // random id: the first 20 hex digits of a UUIDv4 (76 random bits), url-safe
 
 class Store : public QObject {
     Q_OBJECT
@@ -166,6 +166,8 @@ public:
     // (fields superseded by a newer write). Safe: a dropped op is only dropped
     // once its winner, in some log, has been read. Returns bytes saved.
     qint64 compactOwnLog();
+    // compactOwnLog() when this device's log is larger than `bytes`; 0 otherwise.
+    qint64 compactOwnLogIfOver(qint64 bytes);
 
     // Tests.
     void setClockForTests(std::function<qint64()> now) { m_now = std::move(now); }

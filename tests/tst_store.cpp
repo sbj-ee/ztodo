@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -552,6 +553,29 @@ private slots:
         QCOMPARE(t.title, QString("v50"));
         QCOMPARE(t.notes, QString("b"));
         QCOMPARE(t.priority, 4);
+    }
+
+    // The periodic compaction (app/main.cpp) only rewrites a log past the
+    // threshold, and keeps the state.
+    void compactsOnlyOverThreshold()
+    {
+        QTemporaryDir tmp;
+        Store a;
+        QVERIFY(a.open(tmp.path(), "dev-a"));
+        const QString id = a.addTask(simple("v0"));
+        for (int i = 1; i <= 50; ++i) {
+            a.setTaskFields(id, {{"title", QString("v%1").arg(i)}});
+        }
+        const qint64 size = QFileInfo(a.ownLogPath()).size();
+        QCOMPARE(a.compactOwnLogIfOver(size), qint64(0)); // not over: untouched
+        QCOMPARE(QFileInfo(a.ownLogPath()).size(), size);
+        QVERIFY(a.compactOwnLogIfOver(size - 1) > 0);
+        QVERIFY(QFileInfo(a.ownLogPath()).size() < size);
+        Task t;
+        QVERIFY(a.task(id, &t));
+        QCOMPARE(t.title, QString("v50"));
+        Store closed;
+        QCOMPARE(closed.compactOwnLogIfOver(0), qint64(0));
     }
 
     void incrementalReadPicksUpAppendsAndRewrites()

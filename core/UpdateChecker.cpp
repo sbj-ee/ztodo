@@ -12,6 +12,8 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 
+#include <algorithm>
+
 namespace ztodo {
 
 namespace {
@@ -233,6 +235,9 @@ void UpdateDownloader::fetch(const ReleaseAsset &asset, const QString &path)
     m_current = asset.name;
     m_blockedRedirect.clear();
     m_writeError.clear();
+    m_received = 0;
+    m_limit = limitFor(asset);
+    m_tooLarge = false;
     QNetworkRequest req = makeRequest(QUrl(asset.url), m_stallMs, "application/octet-stream");
     // Follow a redirect only to GitHub's release-asset hosts.
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
@@ -251,16 +256,33 @@ void UpdateDownloader::fetch(const ReleaseAsset &asset, const QString &path)
     });
     connect(m_reply, &QNetworkReply::readyRead, this, &UpdateDownloader::onReadyRead);
     connect(m_reply, &QNetworkReply::downloadProgress, this, [this, asset](qint64 got, qint64 total) {
+        if (total > m_limit && !m_tooLarge) { // Content-Length says it won't fit: stop now
+            m_tooLarge = true;
+            if (QNetworkReply *r = m_reply.data()) {
+                r->abort();
+            }
+            return;
+        }
         emit progress(asset.name, got, total > 0 ? total : (asset.size > 0 ? asset.size : -1));
     });
     connect(m_reply, &QNetworkReply::finished, this, &UpdateDownloader::onFinished);
 }
 
+qint64 UpdateDownloader::limitFor(const ReleaseAsset &asset)
+{
+    return asset.size > 0 ? std::min(asset.size, kMaxAssetBytes) : kMaxAssetBytes;
+}
+
 bool UpdateDownloader::writeChunk(const QByteArray &data)
 {
-    if (!m_file || !m_writeError.isEmpty()) {
+    if (!m_file || !m_writeError.isEmpty() || m_tooLarge) {
         return false;
     }
+    if (data.size() > m_limit - m_received) {
+        m_tooLarge = true;
+        return false;
+    }
+    m_received += data.size();
     if (m_file->write(data) != data.size()) {
         m_writeError = m_file->errorString();
         return false;
@@ -316,7 +338,14 @@ void UpdateDownloader::onFinished()
         fail(QStringLiteral("Download cancelled."));
         return;
     }
-    // Before the network error check: a write failure aborts the reply.
+    // Before the network error check: these abort the reply.
+    if (m_tooLarge) {
+        fail(QStringLiteral("The download of %1 was larger than the %2 bytes the release lists for it, so it "
+                            "was stopped and nothing was installed.")
+                 .arg(m_current)
+                 .arg(m_limit));
+        return;
+    }
     if (!m_writeError.isEmpty()) {
         fail(QStringLiteral("Couldn't save the download of %1 to %2 (%3). Is the disk full?")
                  .arg(m_current, QDir::toNativeSeparators(m_dir), m_writeError));
@@ -334,7 +363,15 @@ void UpdateDownloader::onFinished()
         fail(why);
         return;
     }
-    if (!writeChunk(reply->readAll()) || !m_file->flush()) {
+    const bool written = writeChunk(reply->readAll()) && m_file->flush();
+    if (m_tooLarge) {
+        fail(QStringLiteral("The download of %1 was larger than the %2 bytes the release lists for it, so it "
+                            "was stopped and nothing was installed.")
+                 .arg(m_current)
+                 .arg(m_limit));
+        return;
+    }
+    if (!written) {
         if (m_writeError.isEmpty()) {
             m_writeError = m_file->errorString();
         }
