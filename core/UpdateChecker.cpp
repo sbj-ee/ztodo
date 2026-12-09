@@ -270,8 +270,10 @@ bool UpdateDownloader::writeChunk(const QByteArray &data)
 
 void UpdateDownloader::onReadyRead()
 {
-    if (m_reply && !writeChunk(m_reply->readAll())) {
-        m_reply->abort(); // finished() reports m_writeError
+    // One read of the QPointer: GCC can't prove a second one is non-null.
+    QNetworkReply *reply = m_reply.data();
+    if (reply && !writeChunk(reply->readAll())) {
+        reply->abort(); // finished() reports m_writeError
     }
 }
 
