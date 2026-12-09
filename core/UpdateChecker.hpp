@@ -88,6 +88,7 @@ private:
     void onReadyRead();
     void onFinished();
     void fail(const QString &error);
+    bool writeChunk(const QByteArray &data); // false (and m_writeError set) if it couldn't be written
 
     QNetworkAccessManager *m_nam;
     QPointer<QNetworkReply> m_reply;
@@ -101,6 +102,7 @@ private:
     QString m_current; // asset being downloaded
     QString m_tag;     // release tag, e.g. "v1.6.2" (signed comment, asset URLs)
     QString m_blockedRedirect; // set when a redirect left GitHub's asset hosts
+    QString m_writeError;      // set when the download couldn't be written (disk full?)
     int m_stage = 0;   // 0 idle, 1 SHA256SUMS, 2 SHA256SUMS.minisig, 3 package
     int m_stallMs = 30000;
     bool m_cancelled = false;

@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QListWidget>
@@ -292,6 +293,115 @@ private slots:
         t.title = "From the Mac";
         other.addTask(t);
         QTRY_COMPARE_WITH_TIMEOUT(titles(w.taskList()), QStringList{"From the Mac"}, 5000);
+    }
+
+    // A task that is its own parent (synced from another device's log) used
+    // to recurse forever when deleted, building the undo entry.
+    void deleteSelfParentTask()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "dev-a"));
+        MainWindow w(&store);
+        w.setView(View{ViewKind::Inbox, {}, {}});
+        Task t;
+        t.id = "loop";
+        t.title = "Loop";
+        t.parent = "loop";
+        store.addTask(t);
+        QCOMPARE(titles(w.taskList()), QStringList{"Loop"});
+        w.deleteTask("loop");
+        QVERIFY(store.tasks().isEmpty());
+        w.undo();
+        QCOMPARE(titles(w.taskList()), QStringList{"Loop"});
+    }
+
+    void moveTaskSwapsNeighbours()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "dev-a"));
+        MainWindow w(&store);
+        w.setView(View{ViewKind::Inbox, {}, {}});
+        for (const char *name : {"A", "B", "C"}) {
+            Task t;
+            t.title = name;
+            store.addTask(t);
+        }
+        QSignalSpy spy(&store, &Store::changed);
+        w.moveTask(store.tasks().first().id, +1);
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(titles(w.taskList()), (QStringList{"B", "A", "C"}));
+        w.undo();
+        QCOMPARE(titles(w.taskList()), (QStringList{"A", "B", "C"}));
+    }
+
+    // Equal order values (two devices adding at once) are shown by id. The old
+    // nudge of 0.001 could fail to move the task or jump past a third one.
+    void moveTaskWithTiedOrders()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "dev-a"));
+        MainWindow w(&store);
+        w.setView(View{ViewKind::Inbox, {}, {}});
+        for (const char *id : {"a", "b", "c", "d"}) {
+            Task t;
+            t.id = id;
+            t.title = QString(id).toUpper();
+            t.order = 5;
+            store.addTask(t);
+        }
+        QCOMPARE(titles(w.taskList()), (QStringList{"A", "B", "C", "D"}));
+        QSignalSpy spy(&store, &Store::changed);
+        w.moveTask("c", -1);
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(titles(w.taskList()), (QStringList{"A", "C", "B", "D"}));
+        w.moveTask("a", +1);
+        QCOMPARE(titles(w.taskList()), (QStringList{"C", "A", "B", "D"}));
+        w.undo();
+        w.undo();
+        QCOMPARE(titles(w.taskList()), (QStringList{"A", "B", "C", "D"}));
+    }
+
+    // Moving a task to another project takes its subtasks along, in one
+    // changed() and one undo step.
+    void saveTaskMovesSubtasksInOneBatch()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "dev-a"));
+        MainWindow w(&store);
+        const QString proj = store.addProject("Work");
+        Task p;
+        p.title = "Parent";
+        const QString pid = store.addTask(p);
+        Task c;
+        c.title = "Child";
+        c.parent = pid;
+        const QString cid = store.addTask(c);
+        Task g;
+        g.title = "Grandchild";
+        g.parent = cid;
+        const QString gid = store.addTask(g);
+
+        Task edited;
+        QVERIFY(store.task(pid, &edited));
+        edited.project = proj;
+        QSignalSpy spy(&store, &Store::changed);
+        w.saveTask(pid, edited);
+        QCOMPARE(spy.count(), 1);
+        for (const QString &id : {pid, cid, gid}) {
+            Task t;
+            QVERIFY(store.task(id, &t));
+            QCOMPARE(t.project, proj);
+        }
+        w.undo();
+        for (const QString &id : {pid, cid, gid}) {
+            Task t;
+            QVERIFY(store.task(id, &t));
+            QVERIFY(t.project.isEmpty());
+        }
     }
 
     void searchView()

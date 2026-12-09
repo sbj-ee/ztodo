@@ -6,6 +6,18 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
+## 1.0.4 — unreleased
+
+### Fixed
+- **Deleting a task that was its own parent hung ztodo.** A task whose parent is itself (possible in a log synced from another device, through corruption or a bad write) is shown at the top level, but deleting it walked its subtasks forever while building the undo step. Deleting now uses the same loop-safe walk as the store (`Store::subtree()`), and so does moving a task's subtasks to another project.
+- **Tasks in a parent loop vanished from the Inbox and projects.** Two tasks that were each other's parent had no top-level task above them, so the nested views skipped both. They are now shown at the top level.
+- **Moving a task past tasks with equal order could fail.** Tasks with the same order value (added on two devices at once) are shown by id, and the old 0.001 nudge could leave the task where it was or move it past a third one. When values tie, the siblings now get distinct values in the new order.
+- **Disk full during an update download was reported as a checksum mismatch**, which reads like tampering. Write errors are now caught and reported as such, and the partial file is removed.
+- Moving a task, and editing a task whose subtasks follow it to another project, now refresh the window once instead of once per changed task.
+
+### Added
+- Store, view and UI tests for parent loops, tied orders and batched edits; downloader tests against a local mock release server, including a failed write.
+
 ## 1.0.3 — 2026-12-01
 
 ### Fixed

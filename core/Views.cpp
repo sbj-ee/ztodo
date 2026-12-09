@@ -82,6 +82,11 @@ QList<Row> nested(const QList<Task> &set)
     for (const Task &t : roots) {
         add(t, 0);
     }
+    // Tasks in a parent cycle (A under B under A) have no root above them;
+    // show each such loop at the top level instead of hiding it.
+    for (const Task &t : set) {
+        add(t, 0);
+    }
     return rows;
 }
 

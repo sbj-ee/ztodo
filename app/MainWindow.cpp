@@ -603,7 +603,15 @@ void MainWindow::editTask(const QString &id)
     if (r != QDialog::Accepted) {
         return;
     }
-    const Task n = dlg.result();
+    saveTask(id, dlg.result());
+}
+
+void MainWindow::saveTask(const QString &id, const Task &n)
+{
+    Task t;
+    if (!m_store->task(id, &t)) {
+        return;
+    }
     QJsonObject f;
     if (n.title != t.title) {
         f.insert(QStringLiteral("title"), n.title);
@@ -630,25 +638,29 @@ void MainWindow::editTask(const QString &id)
         return;
     }
     const QJsonObject before = m_store->undoSnapshot(kTask, id, f.keys());
-    if (m_store->setTaskFields(id, f)) {
+    // One changed() for the task and any subtasks that move with it.
+    m_store->beginBatch();
+    const bool saved = m_store->setTaskFields(id, f);
+    if (saved) {
         pushUndo(QStringLiteral("Edit"), {Change{kTask, id, before}});
         // Subtasks follow their parent to another project.
         if (f.contains(QStringLiteral("project"))) {
             QList<Change> sub;
-            std::function<void(const QString &)> moveKids = [&](const QString &pid) {
-                for (const Task &c : m_store->children(pid)) {
-                    if (c.project != n.project) {
-                        sub << Change{kTask, c.id, m_store->snapshot(kTask, c.id, {QStringLiteral("project")})};
-                        m_store->setTaskFields(c.id, {{QStringLiteral("project"), n.project}});
-                        moveKids(c.id);
-                    }
+            const QStringList ids = m_store->subtree(id);
+            for (qsizetype i = 1; i < ids.size(); ++i) { // [0] is the task itself
+                Task c;
+                if (m_store->task(ids.at(i), &c) && c.project != n.project) {
+                    sub << Change{kTask, c.id, m_store->snapshot(kTask, c.id, {QStringLiteral("project")})};
+                    m_store->setTaskFields(c.id, {{QStringLiteral("project"), n.project}});
                 }
-            };
-            moveKids(id);
+            }
             if (!sub.isEmpty()) {
                 m_undo.extendLast(sub);
             }
         }
+    }
+    m_store->endBatch();
+    if (saved) {
         notify(QStringLiteral("Saved %1").arg(quoted(n.title)), true);
         scheduleSync();
     }
@@ -696,14 +708,12 @@ void MainWindow::deleteTask(const QString &id)
     if (!m_store->task(id, &t)) {
         return;
     }
+    // subtree() is the set remove() tombstones, and is safe against parent
+    // cycles in synced data (a task that is its own parent).
     QList<Change> changes;
-    std::function<void(const QString &)> collect = [&](const QString &tid) {
+    for (const QString &tid : m_store->subtree(id)) {
         changes << Change{kTask, tid, {{QStringLiteral("deleted"), false}}};
-        for (const Task &c : m_store->children(tid)) {
-            collect(c.id);
-        }
-    };
-    collect(id);
+    }
     m_store->remove(kTask, id);
     pushUndo(QStringLiteral("Delete"), changes);
     notify(QStringLiteral("Deleted %1").arg(quoted(t.title)), true);
@@ -737,18 +747,38 @@ void MainWindow::moveTask(const QString &id, int delta)
     if (i < 0 || j < 0 || j >= sib.size()) {
         return;
     }
-    const Task &o = sib[j];
-    double a = o.order;
-    double b = t.order;
-    if (a == b) {
-        a += delta > 0 ? 0.001 : -0.001;
+    // The siblings' order values, with the task's slot and its neighbour's
+    // swapped. If the old values were strictly increasing, swapping the two
+    // values is enough. Equal values (ties broken by id) can't be fixed by a
+    // swap or a nudge, which could land on a third task: then every sibling
+    // gets a distinct value, in the new sequence.
+    QList<double> orders;
+    bool strict = true;
+    for (qsizetype k = 0; k < sib.size(); ++k) {
+        orders << sib[k].order;
+        if (k > 0 && !(sib[k - 1].order < sib[k].order)) {
+            strict = false;
+        }
     }
-    const QList<Change> changes{Change{kTask, id, m_store->snapshot(kTask, id, {QStringLiteral("order")})},
-                                Change{kTask, o.id, m_store->snapshot(kTask, o.id, {QStringLiteral("order")})}};
-    m_store->setTaskFields(id, {{QStringLiteral("order"), a}});
-    m_store->setTaskFields(o.id, {{QStringLiteral("order"), b}});
-    pushUndo(QStringLiteral("Move"), changes);
-    scheduleSync();
+    sib.swapItemsAt(i, j);
+    if (!strict) {
+        for (qsizetype k = 1; k < orders.size(); ++k) {
+            orders[k] = std::max(orders[k], orders[k - 1] + 1);
+        }
+    }
+    QList<Change> changes;
+    m_store->beginBatch();
+    for (qsizetype k = 0; k < sib.size(); ++k) {
+        if (sib[k].order != orders[k]) {
+            changes << Change{kTask, sib[k].id, m_store->snapshot(kTask, sib[k].id, {QStringLiteral("order")})};
+            m_store->setTaskFields(sib[k].id, {{QStringLiteral("order"), orders[k]}});
+        }
+    }
+    m_store->endBatch();
+    if (!changes.isEmpty()) {
+        pushUndo(QStringLiteral("Move"), changes);
+        scheduleSync();
+    }
 }
 
 void MainWindow::setTaskField(const QString &id, const QString &field, const QJsonValue &value, const QString &undoText)

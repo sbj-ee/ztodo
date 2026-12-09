@@ -1,6 +1,6 @@
 # ztodo specification
 
-Version 1.0.3. This document describes what ztodo does and the rules it keeps.
+Version 1.0.4. This document describes what ztodo does and the rules it keeps.
 It is the reference for behaviour; [README.md](README.md) is the user guide,
 [docs/STORAGE.md](docs/STORAGE.md) the on-disk format in detail, and
 [docs/RELEASING.md](docs/RELEASING.md) the release process.
@@ -173,7 +173,9 @@ changes). After it runs, the store is re-read at once and again after 4, 15 and
 - Sidebar badges show the number of open tasks per view (none for Completed and
   Search).
 - A subtask whose parent is not in the view is shown at the top level; parent
-  cycles in bad data cannot loop. Nesting displays at most 4 levels deep.
+  cycles in bad data cannot loop (in display, delete or project moves), and a
+  loop with no root above it is shown at the top level rather than hidden.
+  Nesting displays at most 4 levels deep.
 - Subtasks follow their parent when its project changes. A task moved to a
   project other than its parent's project is detached from the parent.
 - Manual reorder (Alt+↑/↓) works only in Inbox and project views.

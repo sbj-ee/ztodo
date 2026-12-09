@@ -2,15 +2,26 @@
 #include "Minisign.hpp"
 #include "Sodium.hpp"
 #include "Update.hpp"
+#include "UpdateChecker.hpp"
 
+#include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <sodium.h>
+
+#if defined(Q_OS_UNIX)
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using namespace ztodo;
 
@@ -46,6 +57,67 @@ struct TestSigner {
             + trusted + "\n" + QByteArray(reinterpret_cast<const char *>(gsig), sizeof gsig).toBase64() + "\n";
     }
 };
+
+// Serves fixed bodies over HTTP/1.0 on 127.0.0.1, one request per connection.
+class MockReleaseServer : public QObject {
+public:
+    QHash<QString, QByteArray> files; // path -> body
+
+    bool listen()
+    {
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *sock = m_server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [this, sock] {
+                    m_requests[sock] += sock->readAll();
+                    if (!m_requests[sock].contains("\r\n\r\n")) {
+                        return;
+                    }
+                    const QList<QByteArray> first = m_requests.take(sock).split('\n').first().split(' ');
+                    const QString path = first.size() > 1 ? QString::fromLatin1(first.at(1)) : QString();
+                    const auto it = files.constFind(path);
+                    const QByteArray body = it != files.cend() ? *it : QByteArray("not found");
+                    sock->write((it != files.cend() ? "HTTP/1.0 200 OK\r\n" : "HTTP/1.0 404 Not Found\r\n")
+                                + QByteArray("Content-Type: application/octet-stream\r\nContent-Length: ")
+                                + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    sock->disconnectFromHost();
+                });
+                connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+        return m_server.listen(QHostAddress::LocalHost);
+    }
+    QString base() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
+
+private:
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_requests;
+};
+
+// A signed release v9.0.0 whose package is `package`, served by `server`.
+ReleaseInfo serveRelease(MockReleaseServer &server, const TestSigner &signer, const QByteArray &package)
+{
+    ReleaseInfo r;
+    r.tag = QStringLiteral("v9.0.0");
+    r.version = SemVer::parse(r.tag);
+    // Both platforms' package names, so the test runs on Linux and macOS.
+    const QStringList pkgNames{QStringLiteral("ztodo_9.0.0_amd64.deb"), QStringLiteral("ztodo-9.0.0-Darwin.dmg")};
+    QByteArray sums;
+    for (const QString &n : pkgNames) {
+        sums += QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex() + "  " + n.toUtf8() + "\n";
+    }
+    QHash<QString, QByteArray> bodies;
+    for (const QString &n : pkgNames) {
+        bodies.insert(n, package);
+    }
+    bodies.insert(QStringLiteral("SHA256SUMS"), sums);
+    bodies.insert(QStringLiteral("SHA256SUMS.minisig"), signer.sign(sums, expectedSignedComment(r.tag).toUtf8()));
+    for (auto it = bodies.cbegin(); it != bodies.cend(); ++it) {
+        const QString path = QStringLiteral("/download/") + r.tag + QLatin1Char('/') + it.key();
+        server.files.insert(path, it.value());
+        r.assets << ReleaseAsset{it.key(), server.base() + path, it.value().size()};
+    }
+    return r;
+}
 } // namespace
 
 class TstUpdate : public QObject {
@@ -136,6 +208,67 @@ private slots:
         QVERIFY(!verifyMinisign(msg, altered, *key).ok);
         TestSigner other;
         QVERIFY(!verifyMinisign(msg, sig, *MinisignPublicKey::parse(other.publicKey())).ok);
+    }
+
+    void downloadVerifiesPackage()
+    {
+        MockReleaseServer server;
+        QVERIFY(server.listen());
+        TestSigner signer;
+        setUpdateSigningPublicKeyForTests(signer.publicKey());
+        setReleaseAssetBaseForTests(server.base());
+        const QByteArray package(64 * 1024, 'p');
+        const ReleaseInfo r = serveRelease(server, signer, package);
+        QTemporaryDir dir;
+        UpdateDownloader dl;
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        dl.start(r, dir.path());
+        QVERIFY(done.wait(10000));
+        setReleaseAssetBaseForTests({});
+        setUpdateSigningPublicKeyForTests({});
+        QVERIFY2(done.at(0).at(0).toBool(), qPrintable(done.at(0).at(2).toString()));
+        QFile f(done.at(0).at(1).toString());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), package);
+    }
+
+    // A package that can't be written (disk full) must say so, not report a
+    // checksum mismatch, which reads as tampering.
+    void downloadReportsWriteFailure()
+    {
+#if !defined(Q_OS_UNIX)
+        QSKIP("needs RLIMIT_FSIZE");
+#else
+        MockReleaseServer server;
+        QVERIFY(server.listen());
+        TestSigner signer;
+        setUpdateSigningPublicKeyForTests(signer.publicKey());
+        setReleaseAssetBaseForTests(server.base());
+        const ReleaseInfo r = serveRelease(server, signer, QByteArray(256 * 1024, 'p'));
+        QTemporaryDir dir;
+        UpdateDownloader dl;
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        // Files can grow to 4 KiB: SHA256SUMS and its signature fit, the
+        // package doesn't. write() then fails with EFBIG, as on a full disk.
+        rlimit old{};
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &old), 0);
+        const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
+        rlimit small = old;
+        small.rlim_cur = 4096;
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &small), 0);
+        dl.start(r, dir.path());
+        const bool finished = done.wait(10000);
+        setrlimit(RLIMIT_FSIZE, &old);
+        std::signal(SIGXFSZ, oldHandler);
+        setReleaseAssetBaseForTests({});
+        setUpdateSigningPublicKeyForTests({});
+        QVERIFY(finished);
+        QVERIFY(!done.at(0).at(0).toBool());
+        const QString error = done.at(0).at(2).toString();
+        QVERIFY2(error.contains(QStringLiteral("disk full")), qPrintable(error));
+        QVERIFY2(!error.contains(QStringLiteral("checksum")), qPrintable(error));
+        QVERIFY(QDir(dir.path()).entryList({QStringLiteral("ztodo*")}, QDir::Files).isEmpty()); // partial file removed
+#endif
     }
 
     void builtInKeyParses()

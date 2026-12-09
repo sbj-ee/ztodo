@@ -600,6 +600,41 @@ private slots:
         QCOMPARE(s.tasks().first().title, QString("other"));
     }
 
+    // A task that is its own parent, or two that are each other's, can come in
+    // from any device's log. subtree() and remove() must still end.
+    void subtreeSurvivesParentCycles()
+    {
+        QTemporaryDir tmp;
+        Store s;
+        QVERIFY(s.open(tmp.path(), "dev-a"));
+        Task self = simple("self");
+        self.id = "self";
+        self.parent = "self";
+        s.addTask(self);
+        QCOMPARE(s.subtree("self"), QStringList{"self"});
+
+        Task a = simple("a");
+        a.id = "a";
+        a.parent = "b";
+        Task b = simple("b");
+        b.id = "b";
+        b.parent = "a";
+        Task c = simple("c");
+        c.id = "c";
+        c.parent = "a";
+        s.addTask(a);
+        s.addTask(b);
+        s.addTask(c);
+        QStringList loop = s.subtree("a");
+        QCOMPARE(loop.first(), QString("a")); // the task itself first
+        loop.sort();
+        QCOMPARE(loop, (QStringList{"a", "b", "c"}));
+
+        QVERIFY(s.remove("task", "self"));
+        QVERIFY(s.remove("task", "b"));
+        QVERIFY(s.tasks().isEmpty());
+    }
+
     void childrenIndexAndCacheFollowChanges()
     {
         QTemporaryDir tmp;

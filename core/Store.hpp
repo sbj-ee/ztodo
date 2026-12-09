@@ -148,6 +148,9 @@ public:
     // --- reads (merged, without deleted entities) ---
     QList<Task> tasks() const;       // by order; cached per revision (cheap to call)
     QList<Task> children(const QString &parentId) const; // direct subtasks, by order
+    // The task and all its subtasks, parents first. Each id appears once, so a
+    // parent cycle in bad data (a task that is its own parent) can't loop.
+    QStringList subtree(const QString &taskId) const;
     QList<Project> projects() const; // by order
     QList<Label> labels() const;     // by name
     QList<Completion> completions() const; // by time, oldest first
