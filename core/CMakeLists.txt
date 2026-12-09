@@ -4,6 +4,7 @@ add_library(ztodo_core STATIC
   ConfigPaths.hpp Sodium.hpp
   Store.cpp Store.hpp
   UndoStack.cpp UndoStack.hpp
+  TaskOps.cpp TaskOps.hpp
   Views.cpp Views.hpp
   Stats.cpp Stats.hpp
   DateText.cpp DateText.hpp
@@ -15,6 +16,7 @@ add_library(ztodo_core STATIC
   UpdateSigningKey.cpp
   Minisign.cpp Minisign.hpp
   UpdateChecker.cpp UpdateChecker.hpp
+  UpdateInstall.cpp UpdateInstall.hpp
 )
 target_include_directories(ztodo_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}

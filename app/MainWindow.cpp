@@ -8,6 +8,7 @@
 #include "Recurrence.hpp"
 #include "SettingsDialog.hpp"
 #include "StatsDialog.hpp"
+#include "TaskOps.hpp"
 #include "TaskDialog.hpp"
 #include "Theme.hpp"
 #include "UpdateManager.hpp"
@@ -645,15 +646,7 @@ void MainWindow::saveTask(const QString &id, const Task &n)
         pushUndo(QStringLiteral("Edit"), {Change{kTask, id, before}});
         // Subtasks follow their parent to another project.
         if (f.contains(QStringLiteral("project"))) {
-            QList<Change> sub;
-            const QStringList ids = m_store->subtree(id);
-            for (qsizetype i = 1; i < ids.size(); ++i) { // [0] is the task itself
-                Task c;
-                if (m_store->task(ids.at(i), &c) && c.project != n.project) {
-                    sub << Change{kTask, c.id, m_store->snapshot(kTask, c.id, {QStringLiteral("project")})};
-                    m_store->setTaskFields(c.id, {{QStringLiteral("project"), n.project}});
-                }
-            }
+            const QList<Change> sub = taskops::moveSubtasksToProject(*m_store, id, n.project);
             if (!sub.isEmpty()) {
                 m_undo.extendLast(sub);
             }
@@ -708,13 +701,10 @@ void MainWindow::deleteTask(const QString &id)
     if (!m_store->task(id, &t)) {
         return;
     }
-    // subtree() is the set remove() tombstones, and is safe against parent
-    // cycles in synced data (a task that is its own parent).
-    QList<Change> changes;
-    for (const QString &tid : m_store->subtree(id)) {
-        changes << Change{kTask, tid, {{QStringLiteral("deleted"), false}}};
+    const QList<Change> changes = taskops::deleteWithSubtasks(*m_store, id);
+    if (changes.isEmpty()) {
+        return;
     }
-    m_store->remove(kTask, id);
     pushUndo(QStringLiteral("Delete"), changes);
     notify(QStringLiteral("Deleted %1").arg(quoted(t.title)), true);
     scheduleSync();
@@ -747,34 +737,7 @@ void MainWindow::moveTask(const QString &id, int delta)
     if (i < 0 || j < 0 || j >= sib.size()) {
         return;
     }
-    // The siblings' order values, with the task's slot and its neighbour's
-    // swapped. If the old values were strictly increasing, swapping the two
-    // values is enough. Equal values (ties broken by id) can't be fixed by a
-    // swap or a nudge, which could land on a third task: then every sibling
-    // gets a distinct value, in the new sequence.
-    QList<double> orders;
-    bool strict = true;
-    for (qsizetype k = 0; k < sib.size(); ++k) {
-        orders << sib[k].order;
-        if (k > 0 && !(sib[k - 1].order < sib[k].order)) {
-            strict = false;
-        }
-    }
-    sib.swapItemsAt(i, j);
-    if (!strict) {
-        for (qsizetype k = 1; k < orders.size(); ++k) {
-            orders[k] = std::max(orders[k], orders[k - 1] + 1);
-        }
-    }
-    QList<Change> changes;
-    m_store->beginBatch();
-    for (qsizetype k = 0; k < sib.size(); ++k) {
-        if (sib[k].order != orders[k]) {
-            changes << Change{kTask, sib[k].id, m_store->snapshot(kTask, sib[k].id, {QStringLiteral("order")})};
-            m_store->setTaskFields(sib[k].id, {{QStringLiteral("order"), orders[k]}});
-        }
-    }
-    m_store->endBatch();
+    const QList<Change> changes = taskops::swapSiblings(*m_store, sib, i, j);
     if (!changes.isEmpty()) {
         pushUndo(QStringLiteral("Move"), changes);
         scheduleSync();

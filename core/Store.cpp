@@ -787,6 +787,14 @@ double Store::nextOrder(const QString &kind) const
     return m_maxOrder.value(kind, 0) + 1;
 }
 
+qint64 Store::compactOwnLogIfOver(qint64 bytes)
+{
+    if (m_dir.isEmpty() || QFileInfo(ownLogPath()).size() <= bytes) {
+        return 0;
+    }
+    return compactOwnLog();
+}
+
 qint64 Store::compactOwnLog()
 {
     if (m_dir.isEmpty()) {

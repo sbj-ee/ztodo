@@ -1,6 +1,6 @@
 # ztodo specification
 
-Version 1.0.4. This document describes what ztodo does and the rules it keeps.
+Version 1.0.5. This document describes what ztodo does and the rules it keeps.
 It is the reference for behaviour; [README.md](README.md) is the user guide,
 [docs/STORAGE.md](docs/STORAGE.md) the on-disk format in detail, and
 [docs/RELEASING.md](docs/RELEASING.md) the release process.
@@ -35,10 +35,11 @@ Two static libraries, one executable, and tests:
 
 | Target | Directory | Depends on | Contents |
 |---|---|---|---|
-| `ztodo_core` | `core/` | Qt Core, Qt Network, libsodium | Everything that is not a widget: `Store`, `UndoStack`, `Views`, `Stats`, `QuickAdd`, `DateText`, `Recurrence`, `Reminders`, `Settings`, `Update`, `UpdateChecker`, `Minisign` |
+| `ztodo_core` | `core/` | Qt Core, Qt Network, libsodium | Everything that is not a widget: `Store`, `UndoStack`, `TaskOps`, `Views`, `Stats`, `QuickAdd`, `DateText`, `Recurrence`, `Reminders`, `Settings`, `Update`, `UpdateChecker`, `UpdateInstall`, `Minisign` |
 | `ztodo_ui` | `app/` | `ztodo_core`, Qt Widgets | `MainWindow` (+ `MainWindowNav.cpp` for the sidebar and project/label management), `TaskDialog`, `SettingsDialog`, `UpdateDialog`, `UpdateManager`, `Delegates`, `Theme` |
 | `ztodo` | `app/main.cpp` | `ztodo_ui` | Entry point |
-| `tst_*` | `tests/` | Qt Test | `tst_store`, `tst_parsing`, `tst_views`, `tst_reminders`, `tst_update`, `tst_ui` (offscreen) |
+| `ztodo-update-helper` | `helper/` | `ztodo_core` | Linux only: the root half of the in-app update, run through pkexec (§ updates) |
+| `tst_*` | `tests/` | Qt Test | `tst_store`, `tst_taskops`, `tst_merge`, `tst_parsing`, `tst_views`, `tst_reminders`, `tst_update`, `tst_ui` (offscreen) |
 
 Rule: logic goes in `core/` and is unit-tested without a GUI; `app/` only
 presents it and routes user actions to it.
@@ -56,7 +57,8 @@ presents it and routes user actions to it.
 1. Take the lock; load settings.
 2. If no data folder is set, show the welcome/Preferences dialog (Quit exits).
    Open the store; on failure show the error and ask again.
-3. If this device's log is over 256 KB, compact it.
+3. If this device's log is over 256 KB, compact it. While ztodo runs, the same
+   check repeats every 6 hours.
 4. Show the main window; 500 ms later run the sync command (if any); schedule
    the once-a-day update check.
 
@@ -340,7 +342,8 @@ Nothing is installed unless it is proven to come from the release key.
    the Debian prerelease separator) and is not a draft. A skipped version stays
    quiet for automatic checks, and anything newer is offered again. A manual
    check always offers.
-2. **Trusted URLs only.** The release page opens only if it is
+2. **Trusted URLs only.** No download may be larger than the size the release
+   lists for it, or 512 MiB. The release page opens only if it is
    `https://github.com/sbj-ee/ztodo/releases/…`. An asset is downloaded only from
    exactly `https://github.com/sbj-ee/ztodo/releases/download/<tag>/<name>`
    (no query, fragment or user info; plain path segments). Redirects are allowed
@@ -353,9 +356,19 @@ Nothing is installed unless it is proven to come from the release key.
    `SHA256SUMS`. Any failure stops the install. A build with no key compiled in
    refuses to install.
 4. **Install.**
-   - Linux: `/usr/bin/pkexec /usr/bin/apt install <deb>` (absolute paths). If
-     pkexec or apt is missing, the verified package path and the manual command
-     are shown instead.
+   - Linux: `/usr/bin/pkexec /usr/libexec/ztodo/ztodo-update-helper <tag>
+     <download folder>` (absolute paths). The app first checks that the helper is
+     a regular file owned by root that only root can write, in a folder only root
+     can write. The helper, as root, trusts nothing it is given: it copies
+     `SHA256SUMS`, `SHA256SUMS.minisig` and the `.deb` (regular files only, size
+     capped) into a new folder only root can write, verifies the copies against
+     the key compiled into the helper (signature, trusted comment for `<tag>`,
+     SHA-256), refuses a version that is not newer than the installed package
+     (`dpkg-query`), and runs `/usr/bin/apt-get install -y` on its copy. Exit
+     codes: 0 installed, 2 bad usage, 3 not verified, 4 not newer, 5 apt-get
+     failed (pkexec: 126 prompt dismissed, 127 not authorised). If pkexec or the
+     helper is missing, the verified package path and the manual command are
+     shown instead.
    - macOS: mount the `.dmg` with `hdiutil`, copy `ztodo.app` with `ditto` to a
      staging path next to the installed bundle, swap it in with renames (the old
      bundle is restored if a step fails), and detach.

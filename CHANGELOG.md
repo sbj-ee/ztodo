@@ -6,6 +6,21 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
+## 1.0.5 — unreleased
+
+### Security
+- **The Linux updater now verifies the package again as administrator.** Before, ztodo checked the package's signature and SHA-256 as you, then handed its path to `pkexec apt install`. Another program running as you could swap the file in the moment between the check and the install, and your password would then install that file as root. Now `pkexec` runs a small helper shipped in the `.deb` (`/usr/libexec/ztodo/ztodo-update-helper`). It copies the files into a folder only root can write, checks the copies from the signature up against its own built-in key, refuses any version that isn't newer than the one installed (so an old signed release can't be replayed as a downgrade), and only then runs `apt-get` on its copy. ztodo only hands the password prompt to a helper owned by root that nobody else can change.
+- **Downloads are capped** at the size the release lists for each file (and 512 MiB), so a misbehaving server can't fill the disk.
+
+### Changed
+- Installs use `apt-get`, whose behaviour and exit codes are stable for scripts, instead of `apt`.
+- This device's log is compacted every 6 hours while ztodo runs, not only at startup, so a ztodo left open for weeks keeps its log small.
+- Edits that touch a task and its subtasks, or several siblings (delete, move to another project, reorder), live in one tested module (`core/TaskOps`) instead of the main window.
+- The comment on `newId()` gave its randomness as 128 bits; it is 76.
+
+### Added
+- Tests for the task operations, the helper's verification (tampered package, wrong key, another tag's signature, downgrade, links and FIFOs), the helper ownership check, the download size cap and periodic compaction. CI checks that the `.deb` ships the helper root-owned in a 0755 folder.
+
 ## 1.0.4 — 2026-12-09
 
 ### Fixed
