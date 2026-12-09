@@ -6,7 +6,7 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
-## 1.0.5 — unreleased
+## 1.0.5 — 2026-12-09
 
 ### Security
 - **The Linux updater now verifies the package again as administrator.** Before, ztodo checked the package's signature and SHA-256 as you, then handed its path to `pkexec apt install`. Another program running as you could swap the file in the moment between the check and the install, and your password would then install that file as root. Now `pkexec` runs a small helper shipped in the `.deb` (`/usr/libexec/ztodo/ztodo-update-helper`). It copies the files into a folder only root can write, checks the copies from the signature up against its own built-in key, refuses any version that isn't newer than the one installed (so an old signed release can't be replayed as a downgrade), and only then runs `apt-get` on its copy. ztodo only hands the password prompt to a helper owned by root that nobody else can change.
