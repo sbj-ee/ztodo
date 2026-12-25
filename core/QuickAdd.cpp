@@ -13,16 +13,39 @@ QuickAdd QuickAdd::parse(const QString &text, const QDate &today)
     QString rest = text;
 
     static const QRegularExpression recur(recurrencePattern(), QRegularExpression::CaseInsensitiveOption);
-    if (const auto m = recur.match(rest); m.hasMatch()) {
-        const QString phrase = m.captured(0).simplified();
+    // "weekdays" / "workdays" alone repeat only when an occurrence limit follows.
+    static const QRegularExpression pluralWeekdays(QStringLiteral("\\b(?:weekdays|workdays)\\b"),
+                                                   QRegularExpression::CaseInsensitiveOption);
+    QRegularExpressionMatch rm = recur.match(rest);
+    QRegularExpressionMatch plural = pluralWeekdays.match(rest);
+    if (plural.hasMatch() && (!rm.hasMatch() || plural.capturedStart() < rm.capturedStart())) {
+        const Recurrence weekday = Recurrence::parse(QStringLiteral("every weekday"));
+        int count = 0;
+        const int len = matchOccurrenceLimit(rest.mid(plural.capturedEnd()), weekday, &count);
+        if (len > 0) {
+            q.recur = QStringLiteral("every weekday");
+            q.recurLimit = count;
+            rest.remove(plural.capturedStart(), plural.capturedLength() + len);
+        }
+        if (rm.hasMatch() && !q.recur.isEmpty()) {
+            rm = QRegularExpressionMatch();
+        }
+    }
+    if (q.recur.isEmpty() && rm.hasMatch()) {
+        const QString phrase = rm.captured(0).simplified();
+        const Recurrence r = Recurrence::parse(phrase);
+        int count = 0;
+        const int len = matchOccurrenceLimit(rest.mid(rm.capturedEnd()), r, &count);
         // A bare "daily" / "monthly" counts only at the end of the text (before
         // any #project, @label or p1 tokens): "Review monthly budget" is a title.
+        // An occurrence limit may come before those tokens.
         static const QRegularExpression tail(QStringLiteral("^(?:\\s*(?:[#@]\\S+|[pP][1-4]\\b))*\\s*$"));
         const bool bare = !phrase.startsWith(QLatin1String("every"), Qt::CaseInsensitive);
-        const bool atEnd = tail.match(rest.mid(m.capturedEnd())).hasMatch();
-        if (Recurrence::parse(phrase).valid && (!bare || atEnd)) {
+        const bool atEnd = tail.match(rest.mid(rm.capturedEnd() + len)).hasMatch();
+        if (r.valid && (!bare || atEnd)) {
             q.recur = phrase.toLower();
-            rest.remove(m.capturedStart(), m.capturedLength());
+            q.recurLimit = count;
+            rest.remove(rm.capturedStart(), rm.capturedLength() + len);
         }
     }
 

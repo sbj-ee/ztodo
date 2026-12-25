@@ -30,6 +30,18 @@ const QString kDue = QStringLiteral("due");
 // Day of the month a recurring task really falls on (Recurrence::anchorFor).
 // Written with every change of "due"; older versions ignore it.
 const QString kAnchor = QStringLiteral("anchor");
+// (1.1.0) Occurrence limit of a recurring task and the occurrences completed
+// so far. Written only for tasks that use a limit; older versions ignore them.
+const QString kRecurLimit = QStringLiteral("recurLimit");
+const QString kRecurDone = QStringLiteral("recurDone");
+const QString kRecur = QStringLiteral("recur");
+const QString kDone = QStringLiteral("done");
+const QString kDoneAt = QStringLiteral("doneAt");
+
+int storedCount(const QJsonValue &v)
+{
+    return std::clamp(v.toInt(0), 0, kMaxOccurrences);
+}
 
 // Timestamps above 2^53 are rejected: no real clock gets there (it is year
 // ~287,000 in ms), it is the largest integer a JSON number holds exactly, and
@@ -428,6 +440,17 @@ bool Store::put(const QString &kind, const QString &id, const QJsonObject &field
     return true;
 }
 
+QString Task::occurrenceProgress() const
+{
+    // A finished count-limited task did its last occurrence: "7/7".
+    return ztodo::occurrenceProgress(recur, recurLimit, done ? recurLimit - 1 : recurDone);
+}
+
+bool Task::countLimited() const
+{
+    return recurLimit > 0 && Recurrence::parse(recur).valid;
+}
+
 QString Store::addTask(const Task &t)
 {
     const QString id = t.id.isEmpty() ? newId() : t.id;
@@ -444,6 +467,12 @@ QString Store::addTask(const Task &t)
     f.insert(QStringLiteral("priority"), t.priority);
     f.insert(QStringLiteral("due"), t.dueString());
     f.insert(QStringLiteral("recur"), t.recur);
+    if (t.recurLimit > 0 && Recurrence::parse(t.recur).valid) {
+        f.insert(kRecurLimit, std::min(t.recurLimit, kMaxOccurrences));
+        if (t.recurDone > 0) {
+            f.insert(kRecurDone, std::min(t.recurDone, kMaxOccurrences));
+        }
+    }
     f.insert(QStringLiteral("done"), false);
     f.insert(QStringLiteral("created"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     f.insert(QStringLiteral("order"), t.order != 0 ? t.order : nextOrder(kTask));
@@ -508,25 +537,50 @@ QJsonObject Store::complete(const QString &taskId, const QDate &today, QList<Fie
         }
     };
     const Recurrence r = Recurrence::parse(t.recur);
+    const bool limited = r.valid && t.recurLimit > 0;
     beginBatch();
     QJsonObject before;
     if (r.valid && !t.done) {
-        before = snapshot(kTask, taskId, {kDue, kAnchor, QStringLiteral("doneAt")});
-        const Entity *e = entity(kTask, taskId);
-        const int anchor = Recurrence::anchorFor(t.dueDate, e ? e->f.value(kAnchor).v.toInt() : 0);
-        Task moved = t;
-        moved.dueDate = r.afterCompletion(t.dueDate, today, anchor);
+        QStringList snap{kDue, kAnchor, kDoneAt};
+        if (limited) {
+            snap << kRecurDone << kDone;
+        }
+        before = snapshot(kTask, taskId, snap);
+        const int done = t.recurDone + 1;
+        // The last occurrence of a count-limited task completes the task.
+        const bool last = limited && done >= t.recurLimit;
         QJsonObject f;
-        f.insert(kDue, moved.dueString());
-        f.insert(kAnchor, anchor);
-        f.insert(QStringLiteral("doneAt"), now);
+        if (last) {
+            f.insert(kDone, true);
+        } else {
+            const Entity *e = entity(kTask, taskId);
+            const int anchor = Recurrence::anchorFor(t.dueDate, e ? e->f.value(kAnchor).v.toInt() : 0);
+            Task moved = t;
+            moved.dueDate = r.afterCompletion(t.dueDate, today, anchor);
+            f.insert(kDue, moved.dueString());
+            f.insert(kAnchor, anchor);
+        }
+        f.insert(kDoneAt, now);
+        if (limited) {
+            f.insert(kRecurDone, std::min(done, kMaxOccurrences));
+        }
         put(kTask, taskId, f);
         record();
     } else {
-        before = snapshot(kTask, taskId, {QStringLiteral("done"), QStringLiteral("doneAt")});
+        QStringList snap{kDone, kDoneAt};
+        // Reopening a count-limited task that finished its last occurrence
+        // puts it back on that occurrence, so completing it finishes it again.
+        const bool backToLast = t.done && limited && t.recurDone >= t.recurLimit;
+        if (t.done && limited) {
+            snap << kRecurDone;
+        }
+        before = snapshot(kTask, taskId, snap);
         QJsonObject f;
-        f.insert(QStringLiteral("done"), !t.done);
-        f.insert(QStringLiteral("doneAt"), t.done ? QString() : now);
+        f.insert(kDone, !t.done);
+        f.insert(kDoneAt, t.done ? QString() : now);
+        if (backToLast) {
+            f.insert(kRecurDone, t.recurLimit - 1);
+        }
         put(kTask, taskId, f);
         if (!t.done) {
             record();
@@ -602,6 +656,10 @@ Task Store::toTask(const QString &id, const Entity &e) const
     t.priority = std::clamp(v("priority").toInt(4), 1, 4);
     parseDueInto(v("due").toString(), &t.dueDate, &t.dueTime);
     t.recur = v("recur").toString();
+    if (!t.recur.isEmpty() && Recurrence::parse(t.recur).valid) {
+        t.recurLimit = storedCount(v("recurLimit"));
+        t.recurDone = t.recurLimit > 0 ? storedCount(v("recurDone")) : 0;
+    }
     t.done = v("done").toBool();
     t.doneAt = QDateTime::fromString(v("doneAt").toString(), Qt::ISODate);
     t.created = QDateTime::fromString(v("created").toString(), Qt::ISODate);

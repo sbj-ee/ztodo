@@ -206,4 +206,108 @@ QDate Recurrence::afterCompletion(const QDate &due, const QDate &today, int anch
     return d;
 }
 
+
+int matchOccurrenceLimit(const QString &after, const Recurrence &r, int *count)
+{
+    *count = 0;
+    if (!r.valid) {
+        return 0;
+    }
+    static const QRegularExpression counted(
+        QStringLiteral("^\\s+(?:for\\s+)?(\\d{1,4})\\s*(times?|occurrences?)(?![\\p{L}\\p{N}])"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression times(QStringLiteral("^\\s*[x×]\\s*(\\d{1,4})(?![\\p{L}\\p{N}])"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression units(
+        QStringLiteral("^\\s+(?:for\\s+)?(\\d{1,4})\\s*(days?|weeks?|months?|years?)(?![\\p{L}\\p{N}])"),
+        QRegularExpression::CaseInsensitiveOption);
+    auto accept = [&](const QRegularExpressionMatch &m) {
+        const int n = m.captured(1).toInt();
+        if (n < 1 || n > kMaxOccurrences) {
+            return 0;
+        }
+        *count = n;
+        return int(m.capturedEnd());
+    };
+    if (const auto m = counted.match(after); m.hasMatch()) {
+        return accept(m);
+    }
+    if (const auto m = times.match(after); m.hasMatch()) {
+        return accept(m);
+    }
+    // "for 6 days" after "every 2 days" could mean 6 days or 3 occurrences.
+    if (r.interval != 1) {
+        return 0;
+    }
+    if (const auto m = units.match(after); m.hasMatch()) {
+        const QString u = m.captured(2).toLower();
+        const bool dayLike = r.unit == Recurrence::Unit::Day || r.unit == Recurrence::Unit::Weekdays;
+        const bool ok = (u.startsWith(QLatin1String("day")) && dayLike)
+                        || (u.startsWith(QLatin1String("week")) && r.unit == Recurrence::Unit::Week)
+                        || (u.startsWith(QLatin1String("month")) && r.unit == Recurrence::Unit::Month)
+                        || (u.startsWith(QLatin1String("year")) && r.unit == Recurrence::Unit::Year);
+        return ok ? accept(m) : 0;
+    }
+    return 0;
+}
+
+RepeatSpec RepeatSpec::parse(const QString &text)
+{
+    RepeatSpec s;
+    const QString t = text.trimmed();
+    if (t.isEmpty()) {
+        return s;
+    }
+    static const QRegularExpression ws(QStringLiteral("\\s+"));
+    // Longest rule prefix first, so "every mon, wed and fri 3 times" keeps the
+    // whole weekday list. The limit, if any, must be the rest of the text.
+    QList<qsizetype> ends;
+    for (auto it = ws.globalMatch(t); it.hasNext();) {
+        ends << it.next().capturedStart();
+    }
+    ends << t.size();
+    for (auto it = ends.crbegin(); it != ends.crend(); ++it) {
+        const QString head = t.left(*it);
+        const bool bareWeekdays = head.compare(QLatin1String("weekdays"), Qt::CaseInsensitive) == 0
+                                  || head.compare(QLatin1String("workdays"), Qt::CaseInsensitive) == 0;
+        const QString rule = bareWeekdays ? QStringLiteral("every weekday") : head;
+        const Recurrence r = Recurrence::parse(rule);
+        if (!r.valid) {
+            continue;
+        }
+        const QString tail = t.mid(*it);
+        if (tail.trimmed().isEmpty()) {
+            if (bareWeekdays) {
+                continue;
+            }
+            s.valid = true;
+            s.rule = head;
+            s.recurrence = r;
+            return s;
+        }
+        int count = 0;
+        const int len = matchOccurrenceLimit(tail, r, &count);
+        if (len > 0 && tail.mid(len).trimmed().isEmpty()) {
+            s.valid = true;
+            s.rule = rule;
+            s.recurrence = r;
+            s.limit = count;
+            return s;
+        }
+        // The longest prefix that is a rule decides; a shorter one would
+        // leave rule words in the tail.
+        return s;
+    }
+    return s;
+}
+
+QString occurrenceProgress(const QString &recur, int limit, int done)
+{
+    if (limit <= 0 || !Recurrence::parse(recur).valid) {
+        return {};
+    }
+    const int current = std::clamp(done + 1, 1, limit);
+    return QStringLiteral("%1/%2").arg(current).arg(limit);
+}
+
 } // namespace ztodo

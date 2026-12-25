@@ -474,6 +474,257 @@ private slots:
         QCOMPARE(again.labels().size(), 0);
     }
 
+
+    static int recordsFor(const Store &s, const QString &id)
+    {
+        int n = 0;
+        for (const Completion &c : s.completions()) {
+            n += c.task == id ? 1 : 0;
+        }
+        return n;
+    }
+    // Undo one complete()/reopen as MainWindow does: the task fields and the
+    // completion record.
+    static void undoComplete(Store &s, const QString &id, const QJsonObject &before, const QList<FieldRestore> &records)
+    {
+        s.beginBatch();
+        s.setTaskFields(id, before);
+        for (const FieldRestore &r : records) {
+            s.put(r.kind, r.id, r.before);
+        }
+        s.endBatch();
+    }
+
+    void countLimitedProgressionAndUndo()
+    {
+        QTemporaryDir tmp;
+        Store s;
+        QVERIFY(s.open(tmp.path(), "me"));
+        Task t = simple("morning checks");
+        t.dueDate = QDate(2026, 11, 16);
+        t.recur = "every day";
+        t.recurLimit = 3;
+        const QString id = s.addTask(t);
+        QVERIFY(s.task(id, &t));
+        QCOMPARE(t.recurLimit, 3);
+        QCOMPARE(t.recurDone, 0);
+        QCOMPARE(t.occurrenceProgress(), QString("1/3"));
+
+        // 1/3 -> 2/3
+        QList<FieldRestore> rec;
+        QJsonObject before = s.complete(id, QDate(2026, 11, 16), &rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.recurDone, 1);
+        QCOMPARE(t.dueDate, QDate(2026, 11, 17));
+        QCOMPARE(t.occurrenceProgress(), QString("2/3"));
+        QCOMPARE(recordsFor(s, id), 1);
+
+        // Undo the intermediate completion: back to 1/3 on the 16th.
+        undoComplete(s, id, before, rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.recurDone, 0);
+        QCOMPARE(t.dueDate, QDate(2026, 11, 16));
+        QCOMPARE(t.occurrenceProgress(), QString("1/3"));
+        QCOMPARE(recordsFor(s, id), 0);
+
+        s.complete(id, QDate(2026, 11, 16));
+        // 2/3 -> 3/3
+        s.complete(id, QDate(2026, 11, 17));
+        QVERIFY(s.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.occurrenceProgress(), QString("3/3"));
+        QCOMPARE(t.dueDate, QDate(2026, 11, 18));
+
+        // 3/3: the last occurrence completes the task and keeps its date.
+        rec.clear();
+        before = s.complete(id, QDate(2026, 11, 18), &rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(t.recurDone, 3);
+        QCOMPARE(t.dueDate, QDate(2026, 11, 18));
+        QCOMPARE(t.occurrenceProgress(), QString("3/3"));
+        QCOMPARE(recordsFor(s, id), 3); // every occurrence counts
+
+        // Undo the final occurrence: open again, on 3/3.
+        undoComplete(s, id, before, rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.recurDone, 2);
+        QCOMPARE(t.dueDate, QDate(2026, 11, 18));
+        QCOMPARE(t.occurrenceProgress(), QString("3/3"));
+        QCOMPARE(recordsFor(s, id), 2);
+
+        // Finish again, then reopen: back on the last occurrence, and the
+        // last record no longer counts (as for any reopened task).
+        s.complete(id, QDate(2026, 11, 18));
+        QVERIFY(s.task(id, &t));
+        QVERIFY(t.done);
+        rec.clear();
+        const QJsonObject reopenBefore = s.complete(id, QDate(2026, 11, 19), &rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.recurDone, 2);
+        QCOMPARE(t.occurrenceProgress(), QString("3/3"));
+        QCOMPARE(recordsFor(s, id), 2);
+        undoComplete(s, id, reopenBefore, rec); // undo the reopen
+        QVERIFY(s.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(t.recurDone, 3);
+        QCOMPARE(recordsFor(s, id), 3);
+
+        // Reopened, completing it finishes it again.
+        s.complete(id);
+        s.complete(id, QDate(2026, 11, 19));
+        QVERIFY(s.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(recordsFor(s, id), 3);
+    }
+
+    void countLimitedOnceAndUnlimitedUnaffected()
+    {
+        QTemporaryDir tmp;
+        Store s;
+        QVERIFY(s.open(tmp.path(), "me"));
+        Task t = simple("once");
+        t.dueDate = QDate(2026, 11, 16);
+        t.recur = "every week";
+        t.recurLimit = 1;
+        const QString id = s.addTask(t);
+        QList<FieldRestore> rec;
+        const QJsonObject before = s.complete(id, QDate(2026, 11, 16), &rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(t.recurDone, 1);
+        undoComplete(s, id, before, rec);
+        QVERIFY(s.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.recurDone, 0);
+        QCOMPARE(t.occurrenceProgress(), QString("1/1"));
+
+        // No limit: never done, no count written.
+        Task u = simple("unlimited");
+        u.dueDate = QDate(2026, 11, 16);
+        u.recur = "every day";
+        const QString uid = s.addTask(u);
+        for (int i = 0; i < 5; ++i) {
+            s.complete(uid, QDate(2026, 11, 16).addDays(i));
+        }
+        QVERIFY(s.task(uid, &u));
+        QVERIFY(!u.done);
+        QCOMPARE(u.dueDate, QDate(2026, 11, 21));
+        QVERIFY(u.occurrenceProgress().isEmpty());
+        for (const QByteArray &l : readAll(s.ownLogPath()).split('\n')) {
+            if (l.contains(uid.toUtf8())) {
+                QVERIFY(!l.contains("recurLimit"));
+                QVERIFY(!l.contains("recurDone"));
+            }
+        }
+    }
+
+    // Logs from before 1.1.0 have no limit fields; unknown fields on a task
+    // are kept through merge and compaction.
+    void countLimitSyncCompatibility()
+    {
+        QTemporaryDir tmp;
+        Store s;
+        QVERIFY(s.open(tmp.path(), "me"));
+        const QString dir = tmp.path() + "/devices/";
+        auto append = [](const QString &path, const QByteArray &bytes) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::Append));
+            f.write(bytes);
+        };
+        // An older device's task, and a line with fields it doesn't know.
+        append(dir + "old-00000001.jsonl",
+               "{\"ts\":1000,\"dev\":\"old-00000001\",\"k\":\"task\",\"id\":\"old1\",\"f\":{\"title\":\"Water plants\",\"due\":\"2026-11-16\",\"recur\":\"every day\",\"done\":false}}\n"
+               "{\"ts\":1001,\"dev\":\"old-00000001\",\"k\":\"task\",\"id\":\"new1\",\"f\":{\"title\":\"morning checks\",\"due\":\"2026-11-16\",\"recur\":\"every day\",\"recurLimit\":7,\"recurDone\":1,\"done\":false}}\n");
+        QVERIFY(s.reload());
+        Task t;
+        QVERIFY(s.task("old1", &t));
+        QCOMPARE(t.recurLimit, 0);
+        QVERIFY(t.occurrenceProgress().isEmpty());
+        s.complete("old1", QDate(2026, 11, 16));
+        QVERIFY(s.task("old1", &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.dueDate, QDate(2026, 11, 17));
+
+        QVERIFY(s.task("new1", &t));
+        QCOMPARE(t.recurLimit, 7);
+        QCOMPARE(t.occurrenceProgress(), QString("2/7"));
+
+        // Round trip through another device reading the folder.
+        Task n = simple("Report");
+        n.recur = "every week";
+        n.recurLimit = 4;
+        n.recurDone = 2;
+        const QString nid = s.addTask(n);
+        Store other;
+        QVERIFY(other.open(tmp.path(), "other"));
+        QVERIFY(other.task(nid, &t));
+        QCOMPARE(t.recurLimit, 4);
+        QCOMPARE(t.recurDone, 2);
+        QCOMPARE(t.occurrenceProgress(), QString("3/4"));
+
+        // An older device completes it without knowing the count: it moves on
+        // and the count stays; a later completion here counts from there.
+        append(dir + "old-00000001.jsonl",
+               "{\"ts\":99999999999999,\"dev\":\"old-00000001\",\"k\":\"task\",\"id\":\"" + nid.toUtf8()
+                   + "\",\"f\":{\"due\":\"2026-11-30\"}}\n");
+        QVERIFY(s.reload());
+        QVERIFY(s.task(nid, &t));
+        QCOMPARE(t.recurDone, 2);
+
+        // Compaction keeps the limit fields.
+        s.compactOwnLog();
+        Store again;
+        QVERIFY(again.open(tmp.path(), "again"));
+        QVERIFY(again.task(nid, &t));
+        QCOMPARE(t.recurLimit, 4);
+        QCOMPARE(t.recurDone, 2);
+
+        // Out-of-range or odd values are clamped, and a limit on a task that
+        // doesn't repeat is ignored.
+        QVERIFY(s.setTaskFields(nid, {{"recurLimit", -3}}));
+        QVERIFY(s.task(nid, &t));
+        QCOMPARE(t.recurLimit, 0);
+        QVERIFY(s.setTaskFields(nid, {{"recurLimit", "seven"}}));
+        QVERIFY(s.task(nid, &t));
+        QCOMPARE(t.recurLimit, 0);
+        QVERIFY(s.setTaskFields("old1", {{"recur", ""}, {"recurLimit", 5}}));
+        QVERIFY(s.task("old1", &t));
+        QCOMPARE(t.recurLimit, 0);
+    }
+
+    // Two devices change the limit and the count independently: each field
+    // keeps its latest write.
+    void countLimitMergePerField()
+    {
+        QTemporaryDir tmp;
+        Store a;
+        Store b;
+        QVERIFY(a.open(tmp.path(), "dev-a"));
+        QVERIFY(b.open(tmp.path(), "dev-b"));
+        Task t = simple("morning checks");
+        t.dueDate = QDate(2026, 11, 16);
+        t.recur = "every day";
+        t.recurLimit = 7;
+        const QString id = a.addTask(t);
+        QVERIFY(b.reload());
+        b.complete(id, QDate(2026, 11, 16)); // dev-b: recurDone 1
+        QVERIFY(a.reload());
+        QVERIFY(a.setTaskFields(id, {{"recurLimit", 5}})); // dev-a: limit 5
+        QVERIFY(b.reload());
+        QVERIFY(b.task(id, &t));
+        QCOMPARE(t.recurLimit, 5);
+        QCOMPARE(t.recurDone, 1);
+        QCOMPARE(t.occurrenceProgress(), QString("2/5"));
+        QVERIFY(a.task(id, &t));
+        QCOMPARE(t.recurLimit, 5);
+        QCOMPARE(t.recurDone, 1);
+    }
+
     void unknownKindsAreSkipped()
     {
         // What a 0.4.x device does with a completion line is what this

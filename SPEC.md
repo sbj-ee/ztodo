@@ -1,6 +1,6 @@
 # ztodo specification
 
-Version 1.0.5. This document describes what ztodo does and the rules it keeps.
+Version 1.1.0. This document describes what ztodo does and the rules it keeps.
 It is the reference for behaviour; [README.md](README.md) is the user guide,
 [docs/STORAGE.md](docs/STORAGE.md) the on-disk format in detail, and
 [docs/RELEASING.md](docs/RELEASING.md) the release process.
@@ -81,6 +81,8 @@ digits, `-`, `_`, at most 64 characters (they appear in file names).
 | `due` | string | `YYYY-MM-DD` (all day) or `YYYY-MM-DDTHH:mm` (local time); empty = no date |
 | `recur` | string | Recurrence rule text (§6); empty = once |
 | `anchor` | 1..31 | (1.0.1) Day of the month the task repeats on; written with every `due` change. 0 or missing = the due date's own day |
+| `recurLimit` | 1..999 | (1.1.0) Occurrences of a recurring task in all; 0 or missing = no limit. Written only for tasks with a limit; counts only while `recur` is a valid rule. Out-of-range values are clamped |
+| `recurDone` | 0..999 | (1.1.0) Occurrences of a count-limited task completed so far; the open task is on occurrence `recurDone` + 1 |
 | `done`, `doneAt` | bool, ISO 8601 UTC | |
 | `created` | ISO 8601 UTC | |
 | `order` | number | Manual order; sorts ascending, ties broken by id |
@@ -201,12 +203,14 @@ view's project, or to the project named with `#`, creating it if needed.
 | A date | `today`/`tod`, `tomorrow`/`tmr`, `yesterday`, `mon`…`sun` (on or after today), `next mon`, `next week` (Monday), `next month` (1st), `in 3 days/weeks/months`, `eom`, `nov 20`, `20 nov`, `nov 20 2027`, `11/20`, `11/20/2027`, `2026-11-20`. A month-day already past means next year |
 | A time | `5pm`, `5:30pm`, `at 17:00`, `at 9`, `noon`, `midnight` |
 | A recurrence | See below |
+| An occurrence limit | (1.1.0) Right after a recurrence: see below |
 
 Rules: matching is case-insensitive and on whole words. A time with no date
 means today. A recurrence with no date takes its first occurrence on or after
 today. A bare `daily`/`weekly`/`monthly` counts as a recurrence only at the end
 of the text (before any `#`, `@` or `p1` tokens), so "Review monthly budget" is
 a title.
+
 
 ### Recurrence
 
@@ -232,14 +236,51 @@ later, so a date changed by a version without anchors (before 1.0.1) is never
 pulled to another day. `every 15th` already names its day; `every!` counts
 from the completion date and has no anchor.
 
+**Occurrence limit** (1.1.0). A repeat rule may be followed by how many
+occurrences the task has in all:
+
+- `for 7 times`, `7 times`, `for 7 occurrences`, `7 occurrences` (`1 time`,
+  `1 occurrence`);
+- `x7`, `x 7`, `×7`;
+- a unit that matches the rule, when the rule steps by one unit: `for 7 days`
+  or `7 days` after a daily, weekday or named-day rule, `for 4 weeks` after a
+  weekly rule, `for 3 months` after a monthly rule, `for 2 years` after a
+  yearly rule. `every 2 days for 6 days` is ambiguous and is not a limit.
+
+`weekdays` and `workdays` on their own are a weekday rule only when a limit
+follows (`weekdays for 5 days`). The count is 1..999. The quick-add preview
+shows the limit after the rule (`↻ every day · 7 times`).
+
+A count-limited task shows the occurrence it is on in the task list, after the
+repeat mark (`↻ 2/7`: occurrence 2 of 7). Completing an occurrence before the
+last moves the task on as usual and adds 1 to `recurDone`. Completing the last
+occurrence marks the task done instead. Undo restores the date, `recurDone`
+and `done`; undoing the last occurrence reopens the task on that occurrence.
+Reopening a finished count-limited task also puts it back on its last
+occurrence (and tombstones its latest Completion record, as any reopen does).
+Every occurrence writes a Completion record, the last one included, so
+Productivity counts each of them.
+
 ### Task editor
 
 The due field accepts the same date and time words; the whole text must be a
 date (and optional time), otherwise it is rejected. Empty clears the date.
 
+(1.1.0) The Repeat field accepts a rule with an occurrence limit in the same
+words as quick add. **End after** (a spin box, *Unlimited* or 1..999) sets or
+clears the limit; it is enabled only while the task repeats, and a limit typed
+in Repeat moves into it. Its hint says which occurrence the task is on. On
+save, the completed count carries over while the task keeps repeating.
+Lowering the limit to the occurrences already done, or fewer, completes an
+open task (without a Completion record: an edit is not a completion). Raising
+it above them on a finished count-limited task reopens the task. Clearing the
+limit, or the repeat rule, makes the task unlimited and resets the count.
+Undo restores the previous limit, count and done state.
+
 ## 7. Operations
 
-- **Complete / reopen** (Space). Recurring tasks move to their next date.
+- **Complete / reopen** (Space). Recurring tasks move to their next date; a
+  count-limited task's last occurrence completes it (§6).
   Completing writes a Completion record; reopening tombstones the task's latest
   one. Undo restores both.
 - **Productivity** (View → Productivity, Ctrl+Shift+P; `Stats`). A non-modal

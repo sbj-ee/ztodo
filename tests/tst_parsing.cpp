@@ -253,6 +253,141 @@ private slots:
         QCOMPARE(q.title, QString("Dentist"));
         QCOMPARE(q.due, QDate(2026, 11, 13));
     }
+
+    void occurrenceLimit_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("recur");
+        QTest::addColumn<int>("limit");
+        QTest::newRow("for 7 times") << "morning checks every day for 7 times" << "morning checks" << "every day" << 7;
+        QTest::newRow("7 times") << "morning checks every day 7 times" << "morning checks" << "every day" << 7;
+        QTest::newRow("for 7 occurrences") << "morning checks every day for 7 occurrences" << "morning checks"
+                                           << "every day" << 7;
+        QTest::newRow("7 occurrences") << "morning checks every day 7 occurrences" << "morning checks" << "every day" << 7;
+        QTest::newRow("1 time") << "Call mom every day for 1 time" << "Call mom" << "every day" << 1;
+        QTest::newRow("1 occurrence") << "Call mom every day 1 occurrence" << "Call mom" << "every day" << 1;
+        QTest::newRow("x7") << "morning checks every day x7" << "morning checks" << "every day" << 7;
+        QTest::newRow("x 7") << "morning checks every day x 7" << "morning checks" << "every day" << 7;
+        QTest::newRow("X7") << "morning checks every day X7" << "morning checks" << "every day" << 7;
+        QTest::newRow("×7") << "morning checks every day ×7" << "morning checks" << "every day" << 7;
+        QTest::newRow("for 7 days") << "morning checks every day for 7 days" << "morning checks" << "every day" << 7;
+        QTest::newRow("7 days") << "morning checks every day 7 days" << "morning checks" << "every day" << 7;
+        QTest::newRow("weekly for 4 weeks") << "Report every week for 4 weeks" << "Report" << "every week" << 4;
+        QTest::newRow("monthly for 3 months") << "Invoice every month for 3 months" << "Invoice" << "every month" << 3;
+        QTest::newRow("yearly for 2 years") << "Renew every year for 2 years" << "Renew" << "every year" << 2;
+        QTest::newRow("every 2 days for 5 times") << "Pills every 2 days for 5 times" << "Pills" << "every 2 days" << 5;
+        QTest::newRow("weekday list") << "Gym every mon, wed and fri for 6 times" << "Gym" << "every mon, wed and fri" << 6;
+        QTest::newRow("every weekday for 5 days") << "Standup every weekday for 5 days" << "Standup" << "every weekday" << 5;
+        QTest::newRow("weekdays for 5 days") << "Standup weekdays for 5 days" << "Standup" << "every weekday" << 5;
+        QTest::newRow("weekdays 5 times") << "Standup weekdays 5 times" << "Standup" << "every weekday" << 5;
+        QTest::newRow("daily 7 times") << "morning checks daily 7 times" << "morning checks" << "daily" << 7;
+        QTest::newRow("every!") << "Stretch every! 3 days x4" << "Stretch" << "every! 3 days" << 4;
+        QTest::newRow("with tokens") << "morning checks every day x7 p1 #Work @oncall" << "morning checks" << "every day" << 7;
+        QTest::newRow("daily with tokens") << "morning checks daily for 7 times #Work" << "morning checks" << "daily" << 7;
+        QTest::newRow("with date and time") << "morning checks every day for 7 times starting tomorrow 8am"
+                                            << "morning checks starting" << "every day" << 7;
+    }
+    void occurrenceLimit()
+    {
+        QFETCH(QString, text);
+        QFETCH(QString, title);
+        QFETCH(QString, recur);
+        QFETCH(int, limit);
+        const QuickAdd q = QuickAdd::parse(text, kToday);
+        QCOMPARE(q.recur, recur);
+        QCOMPARE(q.recurLimit, limit);
+        QCOMPARE(q.title, title);
+    }
+
+    void occurrenceLimitTokens()
+    {
+        QuickAdd q = QuickAdd::parse("morning checks every day x7 p1 #Work @oncall", kToday);
+        QCOMPARE(q.priority, 1);
+        QCOMPARE(q.project, QString("Work"));
+        QCOMPARE(q.labels, QStringList{"oncall"});
+        QCOMPARE(q.due, kToday);
+        q = QuickAdd::parse("morning checks every day for 7 times starting tomorrow 8am", kToday);
+        QCOMPARE(q.due, kToday.addDays(1));
+        QCOMPARE(q.time, QTime(8, 0));
+    }
+
+    // Numbers and count words that aren't a limit right after a repeat rule
+    // stay in the title, and unlimited repeats keep no limit.
+    void occurrenceLimitNoCollision()
+    {
+        QuickAdd q = QuickAdd::parse("Read chapter 7 times", kToday);
+        QCOMPARE(q.title, QString("Read chapter 7 times"));
+        QCOMPARE(q.recurLimit, 0);
+        QVERIFY(q.recur.isEmpty());
+
+        q = QuickAdd::parse("Buy 7 apples every day", kToday);
+        QCOMPARE(q.title, QString("Buy 7 apples"));
+        QCOMPARE(q.recur, QString("every day"));
+        QCOMPARE(q.recurLimit, 0);
+
+        q = QuickAdd::parse("Backup x7", kToday);
+        QCOMPARE(q.title, QString("Backup x7"));
+        QVERIFY(q.recur.isEmpty());
+
+        q = QuickAdd::parse("Plan weekdays", kToday); // bare "weekdays" without a limit
+        QCOMPARE(q.title, QString("Plan weekdays"));
+        QVERIFY(q.recur.isEmpty());
+
+        q = QuickAdd::parse("Review monthly budget 3 times", kToday);
+        QCOMPARE(q.title, QString("Review monthly budget 3 times"));
+        QVERIFY(q.recur.isEmpty());
+
+        // Ambiguous or mismatched units are not limits.
+        q = QuickAdd::parse("Pills every 2 days for 6 days", kToday);
+        QCOMPARE(q.recur, QString("every 2 days"));
+        QCOMPARE(q.recurLimit, 0);
+        QCOMPARE(q.title, QString("Pills for 6 days"));
+        q = QuickAdd::parse("Report every week for 4 days", kToday);
+        QCOMPARE(q.recurLimit, 0);
+        QCOMPARE(q.title, QString("Report for 4 days"));
+
+        // Zero and out-of-range counts are not limits.
+        q = QuickAdd::parse("Walk every day for 0 times", kToday);
+        QCOMPARE(q.recurLimit, 0);
+        q = QuickAdd::parse("Walk every day x1000", kToday);
+        QCOMPARE(q.recurLimit, 0);
+        QCOMPARE(q.recur, QString("every day"));
+
+        // "x7" must be a whole word.
+        q = QuickAdd::parse("Walk every day x7b", kToday);
+        QCOMPARE(q.recurLimit, 0);
+        QCOMPARE(q.title, QString("Walk x7b"));
+    }
+
+    void repeatSpecParsing()
+    {
+        RepeatSpec s = RepeatSpec::parse("every day for 7 times");
+        QVERIFY(s.valid);
+        QCOMPARE(s.rule, QString("every day"));
+        QCOMPARE(s.limit, 7);
+        s = RepeatSpec::parse("Every Mon, Wed and Fri x3");
+        QVERIFY(s.valid);
+        QCOMPARE(s.rule, QString("Every Mon, Wed and Fri"));
+        QCOMPARE(s.limit, 3);
+        s = RepeatSpec::parse("weekdays for 5 days");
+        QVERIFY(s.valid);
+        QCOMPARE(s.rule, QString("every weekday"));
+        QCOMPARE(s.limit, 5);
+        s = RepeatSpec::parse("every 2 weeks");
+        QVERIFY(s.valid);
+        QCOMPARE(s.limit, 0);
+        QVERIFY(!RepeatSpec::parse("weekdays").valid);
+        QVERIFY(!RepeatSpec::parse("every day for 7 times please").valid);
+        QVERIFY(!RepeatSpec::parse("sometimes 3 times").valid);
+        QVERIFY(!RepeatSpec::parse("").valid);
+
+        QCOMPARE(occurrenceProgress("every day", 7, 0), QString("1/7"));
+        QCOMPARE(occurrenceProgress("every day", 7, 1), QString("2/7"));
+        QCOMPARE(occurrenceProgress("every day", 7, 7), QString("7/7"));
+        QCOMPARE(occurrenceProgress("every day", 0, 3), QString());
+        QCOMPARE(occurrenceProgress("", 7, 0), QString());
+    }
 };
 
 QTEST_GUILESS_MAIN(TstParsing)

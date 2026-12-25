@@ -6,6 +6,16 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
+## 1.1.0 — 2026-12-25
+
+### Added
+- **Repeating tasks can end after a set number of occurrences**, for example a daily "morning checks" for a week of on-call. In quick add, put the limit right after the repeat rule: `every day for 7 times`, `every day 7 times`, `every day for 7 occurrences`, `every day x7` (`x 7`, `×7`), or a matching unit such as `every day for 7 days`, `every week for 4 weeks`, `every month for 3 months` and `weekdays for 5 days`. The preview shows it next to the rule (`↻ every day · 7 times`).
+- The Edit Task dialog has an **End after** box under Repeat: *Unlimited*, or how many occurrences in all. A limit typed in the Repeat field moves into that box. The box says which occurrence the task is on (`on occurrence 2/7`).
+- The task list shows the occurrence an open count-limited task is on next to the repeat mark (`↻ 2/7`).
+- Completing occurrences before the last moves the task to its next date as before. Completing the last one marks the task completed instead. Undo puts back the date and the count, and undoing the last one reopens the task on its last occurrence. Reopening a finished count-limited task also puts it back on its last occurrence. Productivity counts every occurrence, the last one included.
+- Editing the limit: lowering it to the occurrences already done (or fewer) completes the task when saved; raising it above them on a finished task lets it go on. Clearing the limit, or the repeat rule, makes the task unlimited again.
+- Stored as two optional task fields, `recurLimit` and `recurDone`, written only for tasks with a limit, so existing logs and older versions are unaffected (see docs/STORAGE.md).
+
 ## 1.0.5 — 2026-12-09
 
 ### Security

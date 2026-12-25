@@ -1,6 +1,7 @@
 #include "Delegates.hpp"
 
 #include "DateText.hpp"
+#include "Recurrence.hpp"
 #include "Store.hpp"
 #include "Theme.hpp"
 #include "Views.hpp"
@@ -194,6 +195,11 @@ void TaskDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
         QString due = formatDue(t.dueDate, t.dueTime, today);
         if (!t.recur.isEmpty()) {
             due += QStringLiteral("  ↻");
+            // Count-limited: the occurrence this one is, of the limit ("↻ 2/7").
+            const QString progress = t.occurrenceProgress();
+            if (!progress.isEmpty()) {
+                due += QLatin1Char(' ') + progress;
+            }
         }
         chip(due, dueColor(t, today));
     }
