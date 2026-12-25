@@ -6,7 +6,7 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
-## 1.1.0 — unreleased
+## 1.1.0 — 2026-12-25
 
 ### Added
 - **Repeating tasks can end after a set number of occurrences**, for example a daily "morning checks" for a week of on-call. In quick add, put the limit right after the repeat rule: `every day for 7 times`, `every day 7 times`, `every day for 7 occurrences`, `every day x7` (`x 7`, `×7`), or a matching unit such as `every day for 7 days`, `every week for 4 weeks`, `every month for 3 months` and `weekdays for 5 days`. The preview shows it next to the rule (`↻ every day · 7 times`).
