@@ -1,6 +1,6 @@
 # ztodo specification
 
-Version 1.0.5. This document describes what ztodo does and the rules it keeps.
+Version 1.1.0. This document describes what ztodo does and the rules it keeps.
 It is the reference for behaviour; [README.md](README.md) is the user guide,
 [docs/STORAGE.md](docs/STORAGE.md) the on-disk format in detail, and
 [docs/RELEASING.md](docs/RELEASING.md) the release process.

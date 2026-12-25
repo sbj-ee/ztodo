@@ -41,6 +41,14 @@ id). It appends one JSON object per line to
   e.g. `every 2 weeks`), `anchor` (1.0.1: day of the month a monthly or yearly
   task repeats on, written with every `due` change; older versions ignore it),
   `done`, `doneAt`, `created` (ISO 8601 UTC), `order`, `deleted`
+- **task, occurrence limit** (1.1.0): `recurLimit` (occurrences in all,
+  1..999) and `recurDone` (how many of them are completed; the task is on
+  occurrence `recurDone` + 1). Both optional: missing or 0 `recurLimit` means
+  no limit, and they are written only for tasks that have one. They count only
+  while `recur` is a valid rule. Readers ignore fields they don't know, so
+  older versions load these tasks as ordinary repeating tasks (and keep
+  repeating them past the limit when completed there); the format version
+  stays 1.
 - **project:** `name`, `color`, `order`, `deleted`
 - **label:** `name`, `color`, `deleted`
 - **completion** (0.5.0): `task` (task id), `project`, `at` (ISO 8601 UTC),

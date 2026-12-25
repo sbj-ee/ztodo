@@ -20,6 +20,9 @@
 #include <QMenu>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QSpinBox>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QListWidget>
@@ -503,6 +506,149 @@ private slots:
                                         .arg(label->text(), label->objectName())));
             }
         }
+    }
+
+
+    void countLimitedQuickAddAndCompletion()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "test-dev"));
+        MainWindow w(&store);
+        w.setView(View{ViewKind::Inbox, {}, {}});
+        w.show();
+
+        // The preview shows the limit next to the repeat rule.
+        w.quickAdd()->setText("morning checks every day for 7 times");
+        auto *preview = w.findChild<QLabel *>("quickPreview");
+        QVERIFY(preview);
+        QVERIFY2(preview->text().contains("↻ every day · 7 times"), qPrintable(preview->text()));
+        QVERIFY2(preview->text().contains("morning checks"), qPrintable(preview->text()));
+
+        const QString id = w.addFromText("morning checks every day for 7 times");
+        Task t;
+        QVERIFY(store.task(id, &t));
+        QCOMPARE(t.title, QString("morning checks"));
+        QCOMPARE(t.recur, QString("every day"));
+        QCOMPARE(t.recurLimit, 7);
+        QCOMPARE(t.occurrenceProgress(), QString("1/7"));
+
+        QAction *act = w.findChild<QAction *>("productivityAction");
+        QVERIFY(act);
+        act->trigger();
+        StatsDialog *stats = w.statsDialog();
+        QVERIFY(stats);
+        auto today = [stats] { return stats->findChild<QLabel *>("statToday")->text(); };
+
+        for (int i = 1; i < 7; ++i) {
+            w.toggleComplete(id);
+            QVERIFY(store.task(id, &t));
+            QVERIFY(!t.done);
+            QCOMPARE(t.recurDone, i);
+            QCOMPARE(t.dueDate, QDate::currentDate().addDays(i));
+        }
+        QCOMPARE(t.occurrenceProgress(), QString("7/7"));
+        QCOMPARE(today(), QStringLiteral("6"));
+        w.toggleComplete(id); // the 7th
+        QVERIFY(store.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(today(), QStringLiteral("7"));
+        w.undo(); // undo the last occurrence
+        QVERIFY(store.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.occurrenceProgress(), QString("7/7"));
+        QCOMPARE(t.dueDate, QDate::currentDate().addDays(6));
+        QCOMPARE(today(), QStringLiteral("6"));
+    }
+
+    void countLimitedEditDialog()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "test-dev"));
+        MainWindow w(&store);
+        Task t;
+        t.title = "morning checks";
+        t.recur = "every day";
+        t.dueDate = QDate::currentDate();
+        t.recurLimit = 7;
+        t.recurDone = 1;
+        const QString id = store.addTask(t);
+        QVERIFY(store.task(id, &t));
+
+        {
+            TaskDialog dlg(&store, t, false);
+            auto *limit = dlg.findChild<QSpinBox *>("recurLimit");
+            auto *label = dlg.findChild<QLabel *>("recurLimitLabel");
+            auto *recur = dlg.findChild<QLineEdit *>("recur");
+            auto *hint = dlg.findChild<QLabel *>("recurLimitHint");
+            QVERIFY(limit && label && recur && hint);
+            QCOMPARE(label->buddy(), static_cast<QWidget *>(limit));
+            QVERIFY(limit->isEnabled());
+            QCOMPARE(limit->value(), 7);
+            QCOMPARE(limit->text(), QString("7"));
+            QVERIFY2(hint->text().contains("on occurrence 2/7"), qPrintable(hint->text()));
+            limit->setValue(0);
+            QCOMPARE(limit->text(), QString("Unlimited"));
+            QVERIFY(hint->text().contains("until you stop it"));
+            recur->setText("every day for 3 times");
+            QCOMPARE(dlg.result().recurLimit, 0); // not accepted yet
+            QMetaObject::invokeMethod(recur, "editingFinished");
+            QCOMPARE(recur->text(), QString("every day"));
+            QCOMPARE(limit->value(), 3);
+            recur->setText("");
+            QVERIFY(!limit->isEnabled());
+        }
+
+        // Save a lowered limit through the window: 3 with 1 done -> on 2/3.
+        {
+            TaskDialog dlg(&store, t, false);
+            dlg.findChild<QSpinBox *>("recurLimit")->setValue(3);
+            dlg.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            QCOMPARE(dlg.result().recurLimit, 3);
+            QCOMPARE(dlg.result().recurDone, 1);
+            w.saveTask(id, dlg.result());
+        }
+        QVERIFY(store.task(id, &t));
+        QCOMPARE(t.recurLimit, 3);
+        QCOMPARE(t.occurrenceProgress(), QString("2/3"));
+
+        // Lowered to the occurrences already done: saving completes it.
+        Task n = t;
+        n.recurLimit = 1;
+        w.saveTask(id, n);
+        QVERIFY(store.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(store.completions().size(), 0); // an edit is not a completion
+
+        // Raised again: the finished task goes on.
+        n = t;
+        n.recurLimit = 4;
+        w.saveTask(id, n);
+        QVERIFY(store.task(id, &t));
+        QVERIFY(!t.done);
+        QCOMPARE(t.occurrenceProgress(), QString("2/4"));
+        w.undo();
+        QVERIFY(store.task(id, &t));
+        QVERIFY(t.done);
+        QCOMPARE(t.recurLimit, 1);
+
+        // Clearing the limit clears the count.
+        w.undo(); // back to open, limit 3
+        QVERIFY(store.task(id, &t));
+        QVERIFY(!t.done);
+        n = t;
+        n.recurLimit = 0;
+        n.recurDone = 0;
+        w.saveTask(id, n);
+        QVERIFY(store.task(id, &t));
+        QCOMPARE(t.recurLimit, 0);
+        QCOMPARE(t.recurDone, 0);
+        QVERIFY(t.occurrenceProgress().isEmpty());
+        w.undo();
+        QVERIFY(store.task(id, &t));
+        QCOMPARE(t.recurLimit, 3);
+        QCOMPARE(t.recurDone, 1);
     }
 
     void fontSettingsRoundTrip()

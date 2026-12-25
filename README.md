@@ -7,9 +7,9 @@ A [Todoist](https://todoist.com)-style to-do app for **Linux (amd64)** and
 folder on **Box**, so every Mac and Linux machine you use sees the same list,
 with no account or server besides Box.
 
-**1.0.5** — Inbox, Today, Upcoming, projects, labels, priorities, subtasks,
+**1.1.0** — Inbox, Today, Upcoming, projects, labels, priorities, subtasks,
 recurring tasks, natural-language quick add, search, undo, due-time reminders, productivity stats, light and dark themes, and
-signed in-app updates. The version is shown in the window title (`ztodo 1.0.5 — Today`). Release history: [CHANGELOG.md](CHANGELOG.md).
+signed in-app updates. The version is shown in the window title (`ztodo 1.1.0 — Today`). Release history: [CHANGELOG.md](CHANGELOG.md).
 
 Current release: **1.0.5**
 
@@ -25,12 +25,16 @@ Current release: **1.0.5**
   - Repeat: `every day`, `every weekday`, `every mon and thu`, `every 2 weeks`,
     `every 15th`, `monthly`. `every!` counts from when you complete the task
     instead of from its due date.
+  - End after: `every day for 7 times`, `every day 7 times`, `every day x7`,
+    `every week for 4 weeks`, `weekdays for 5 days`. The task list shows which
+    occurrence it is on (`↻ 2/7`), and completing the last one completes the task.
   - `p1` … `p4` priority, `#Project` (created if new; `_` for spaces), `@label`
 - **Views:** Inbox, Today (overdue first), Upcoming (grouped by day), Completed,
   each project and label, and search (Ctrl+F) over titles and notes.
 - **Tasks** have notes, a due date and optional time, a repeat rule, priority
   (coloured circle), project, labels and subtasks. Completing a recurring task
-  moves it to its next date.
+  moves it to its next date. A repeating task can end after a number of
+  occurrences (Edit Task → End after); completing its last occurrence completes it.
 - **Keyboard:** Q or Ctrl+N quick add · Space complete · Enter edit ·
   Del delete · Alt+↑/↓ reorder · Ctrl+Z undo · Ctrl+1…4 views · Ctrl+Shift+P productivity · F5 sync.
 - **Productivity** (View → Productivity, Ctrl+Shift+P): tasks completed today,

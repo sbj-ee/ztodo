@@ -224,7 +224,7 @@ void TaskDialog::validate()
         const int done = completedBefore(spec);
         QString text = limit == 1 ? QStringLiteral("Once, then done")
                                   : QStringLiteral("%1 occurrences, then done").arg(limit);
-        if (done > 0) {
+        if (done > 0 && !m_task.done) {
             text += done >= limit ? QStringLiteral(" · %1 of %2 done, so saving completes it").arg(done).arg(limit)
                                   : QStringLiteral(" · on occurrence %1/%2").arg(done + 1).arg(limit);
         }
