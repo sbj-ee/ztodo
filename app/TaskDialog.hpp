@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Recurrence.hpp"
 #include "Store.hpp"
 
 #include <QDialog>
@@ -9,11 +10,12 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QSpinBox;
 
 namespace ztodo {
 
 // Edit (or create) one task: title, notes, due date in plain words, repeat
-// rule, priority, project and labels. The caller writes the result.
+// rule with an optional occurrence limit, priority, project and labels. The caller writes the result.
 class TaskDialog : public QDialog {
     Q_OBJECT
 public:
@@ -32,6 +34,9 @@ public:
 private:
     void validate();
     void accept() override;
+    // "every day for 7 times" typed in Repeat: move the limit to the spin box.
+    void takeLimitFromRepeat();
+    int completedBefore(const RepeatSpec &spec) const;
 
     Store *m_store;
     Task m_task;
@@ -42,6 +47,8 @@ private:
     QLabel *m_dueHint;
     QLineEdit *m_recur;
     QLabel *m_recurHint;
+    QSpinBox *m_limit;
+    QLabel *m_limitHint;
     QComboBox *m_priority;
     QComboBox *m_project;
     QLineEdit *m_labels;

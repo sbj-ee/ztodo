@@ -341,6 +341,8 @@ void MainWindow::buildMenus()
                 "<tr><td><b>Times</b></td><td>5pm, 9:30am, at 17:00, noon</td></tr>"
                 "<tr><td><b>Repeat</b></td><td>every day, every weekday, every mon and thu, every 2 weeks, every 15th, "
                 "monthly; <i>every!</i> counts from when you complete it</td></tr>"
+                "<tr><td><b>End after</b></td><td>every day for 7 times, every day 7 times, every day x7, "
+                "every week for 4 weeks, weekdays for 5 days</td></tr>"
                 "<tr><td><b>Priority</b></td><td>p1 (red) … p4</td></tr>"
                 "<tr><td><b>Project</b></td><td>#Work, #Home_Improvement (created if new)</td></tr>"
                 "<tr><td><b>Labels</b></td><td>@phone @errand (created if new)</td></tr>"
@@ -473,7 +475,12 @@ void MainWindow::updateQuickPreview()
         chip(formatDue(q.due, q.time, QDate::currentDate()), theme::today());
     }
     if (!q.recur.isEmpty()) {
-        chip(QStringLiteral("↻ ") + q.recur, theme::thisWeek());
+        QString repeat = QStringLiteral("↻ ") + q.recur;
+        if (q.recurLimit > 0) {
+            repeat += QStringLiteral(" · %1 %2").arg(q.recurLimit).arg(q.recurLimit == 1 ? QStringLiteral("time")
+                                                                                       : QStringLiteral("times"));
+        }
+        chip(repeat, theme::thisWeek());
     }
     if (q.priority < 4) {
         chip(QStringLiteral("P%1").arg(q.priority), theme::priority(q.priority));
@@ -504,6 +511,7 @@ QString MainWindow::addFromText(const QString &text)
     t.dueDate = q.due;
     t.dueTime = q.time;
     t.recur = q.recur;
+    t.recurLimit = q.recurLimit;
     t.priority = q.priority;
     QList<Change> changes;
     if (!q.project.isEmpty()) {
@@ -571,7 +579,8 @@ void MainWindow::toggleComplete(const QString &taskId)
     m_store->task(taskId, &after);
     // The same test Store::complete() uses: only an open task with a rule it
     // understands moves to its next date; anything else is done or reopened.
-    const bool movedOn = !t.done && Recurrence::parse(t.recur).valid;
+    // A count-limited task's last occurrence completes it instead of moving it.
+    const bool movedOn = !t.done && !after.done && Recurrence::parse(t.recur).valid;
     QString msg;
     if (movedOn) {
         msg = QStringLiteral("Completed %1 — next: %2")
@@ -625,6 +634,37 @@ void MainWindow::saveTask(const QString &id, const Task &n)
     }
     if (n.recur != t.recur) {
         f.insert(QStringLiteral("recur"), n.recur);
+    }
+    // Occurrence limit (1.1.0). The dialog hands back the count to keep.
+    int limit = n.recurLimit;
+    int done = n.recurDone;
+    bool markDone = false;
+    bool reopen = false;
+    if (limit != t.recurLimit || done != t.recurDone || (limit > 0 && n.recur != t.recur)) {
+        if (limit > 0 && Recurrence::parse(n.recur).valid) {
+            // Lowered to the occurrences already done (or fewer): the task is
+            // finished. Raised above them on a finished task: it goes on.
+            if (!t.done && done >= limit) {
+                markDone = true;
+            } else if (t.done && t.countLimited() && done >= t.recurLimit && done < limit) {
+                reopen = true;
+            }
+        } else {
+            limit = 0;
+            done = 0;
+        }
+        if (limit != t.recurLimit) {
+            f.insert(QStringLiteral("recurLimit"), limit);
+        }
+        if (done != t.recurDone) {
+            f.insert(QStringLiteral("recurDone"), done);
+        }
+        if (markDone) {
+            f.insert(QStringLiteral("done"), true);
+            f.insert(QStringLiteral("doneAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        } else if (reopen) {
+            f.insert(QStringLiteral("done"), false);
+        }
     }
     if (n.priority != t.priority) {
         f.insert(QStringLiteral("priority"), n.priority);

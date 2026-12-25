@@ -14,7 +14,9 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QHBoxLayout>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace ztodo {
@@ -92,7 +94,8 @@ TaskDialog::TaskDialog(Store *store, const Task &task, bool isNew, QWidget *pare
 
     m_recur = new QLineEdit(task.recur);
     m_recur->setObjectName(QStringLiteral("recur"));
-    m_recur->setPlaceholderText(QStringLiteral("e.g. every day, every mon and thu, every 15th, every! 2 weeks"));
+    m_recur->setPlaceholderText(
+        QStringLiteral("e.g. every day, every mon and thu, every 15th, every! 2 weeks, every day for 7 times"));
     m_recurHint = new QLabel;
     auto *recurBox = new QVBoxLayout;
     recurBox->setSpacing(2);
@@ -102,6 +105,23 @@ TaskDialog::TaskDialog(Store *store, const Task &task, bool isNew, QWidget *pare
     recurLabel->setObjectName(QStringLiteral("recurLabel"));
     recurLabel->setBuddy(m_recur);
     form->addRow(recurLabel, recurBox);
+
+    // Occurrence limit: "Unlimited" (0) or 1..999 times. Enabled while the
+    // Repeat field holds a rule.
+    m_limit = new QSpinBox;
+    m_limit->setObjectName(QStringLiteral("recurLimit"));
+    m_limit->setRange(0, kMaxOccurrences);
+    m_limit->setSpecialValueText(QStringLiteral("Unlimited"));
+    m_limit->setValue(task.countLimited() ? task.recurLimit : 0);
+    m_limitHint = new QLabel;
+    m_limitHint->setObjectName(QStringLiteral("recurLimitHint"));
+    auto *limitBox = new QHBoxLayout;
+    limitBox->addWidget(m_limit);
+    limitBox->addWidget(m_limitHint, 1);
+    auto *limitLabel = new QLabel(QStringLiteral("&End after:"));
+    limitLabel->setObjectName(QStringLiteral("recurLimitLabel"));
+    limitLabel->setBuddy(m_limit);
+    form->addRow(limitLabel, limitBox);
 
     m_priority = new QComboBox;
     m_priority->setObjectName(QStringLiteral("priority"));
@@ -154,6 +174,8 @@ TaskDialog::TaskDialog(Store *store, const Task &task, bool isNew, QWidget *pare
     connect(m_title, &QLineEdit::textChanged, this, &TaskDialog::validate);
     connect(m_due, &QLineEdit::textChanged, this, &TaskDialog::validate);
     connect(m_recur, &QLineEdit::textChanged, this, &TaskDialog::validate);
+    connect(m_recur, &QLineEdit::editingFinished, this, &TaskDialog::takeLimitFromRepeat);
+    connect(m_limit, &QSpinBox::valueChanged, this, &TaskDialog::validate);
     validate();
     resize(520, 460);
 }
@@ -175,11 +197,12 @@ void TaskDialog::validate()
         ok = false;
     }
     const QString rule = m_recur->text().trimmed();
+    const RepeatSpec spec = RepeatSpec::parse(rule);
     if (rule.isEmpty()) {
         m_recurHint->setText(QStringLiteral("<small>Doesn't repeat</small>"));
-    } else if (Recurrence::parse(rule).valid) {
+    } else if (spec.valid) {
         m_recurHint->setText(QStringLiteral("<small>Repeats %1%2</small>")
-                                 .arg(rule.toHtmlEscaped(),
+                                 .arg(spec.rule.toHtmlEscaped(),
                                       d.isValid() ? QString() : QStringLiteral(" (starting at the first occurrence)")));
     } else {
         m_recurHint->setText(QStringLiteral("<small><font color=\"%1\">Not a repeat rule I understand</font></small>")
@@ -187,6 +210,45 @@ void TaskDialog::validate()
         ok = false;
     }
     m_save->setEnabled(ok);
+
+    // A limit typed in the Repeat field ("every day for 7 times") counts
+    // until it moves into the spin box (takeLimitFromRepeat()).
+    const bool repeats = spec.valid;
+    const int limit = repeats ? (spec.limit > 0 ? spec.limit : m_limit->value()) : 0;
+    m_limit->setEnabled(repeats && spec.limit == 0);
+    if (!repeats) {
+        m_limitHint->setText(QStringLiteral("<small>Only for repeating tasks</small>"));
+    } else if (limit == 0) {
+        m_limitHint->setText(QStringLiteral("<small>Repeats until you stop it</small>"));
+    } else {
+        const int done = completedBefore(spec);
+        QString text = limit == 1 ? QStringLiteral("Once, then done")
+                                  : QStringLiteral("%1 occurrences, then done").arg(limit);
+        if (done > 0) {
+            text += done >= limit ? QStringLiteral(" · %1 of %2 done, so saving completes it").arg(done).arg(limit)
+                                  : QStringLiteral(" · on occurrence %1/%2").arg(done + 1).arg(limit);
+        }
+        m_limitHint->setText(QStringLiteral("<small>%1</small>").arg(text));
+    }
+}
+
+// Occurrences already completed, if the task keeps its repeat rule.
+int TaskDialog::completedBefore(const RepeatSpec &spec) const
+{
+    if (!spec.valid || !m_task.countLimited()) {
+        return 0;
+    }
+    return m_task.recurDone;
+}
+
+void TaskDialog::takeLimitFromRepeat()
+{
+    const RepeatSpec spec = RepeatSpec::parse(m_recur->text());
+    if (spec.valid && spec.limit > 0) {
+        m_recur->setText(spec.rule);
+        m_limit->setValue(spec.limit);
+    }
+    validate();
 }
 
 void TaskDialog::accept()
@@ -196,9 +258,19 @@ void TaskDialog::accept()
     m_result.title = m_title->text().trimmed();
     m_result.notes = m_notes->toPlainText().trimmed();
     parseDue(m_due->text(), today, &m_result.dueDate, &m_result.dueTime);
-    m_result.recur = m_recur->text().trimmed().toLower();
+    const RepeatSpec spec = RepeatSpec::parse(m_recur->text());
+    m_result.recur = spec.valid ? spec.rule.toLower() : m_recur->text().trimmed().toLower();
     if (!m_result.recur.isEmpty() && !m_result.dueDate.isValid()) {
         m_result.dueDate = Recurrence::parse(m_result.recur).first(today);
+    }
+    if (spec.valid) {
+        m_result.recurLimit = spec.limit > 0 ? spec.limit : m_limit->value();
+        // The count carries over while the task keeps repeating; a task that
+        // starts repeating, or repeats again after being unlimited, starts at 1.
+        m_result.recurDone = m_result.recurLimit > 0 && m_task.countLimited() ? m_task.recurDone : 0;
+    } else {
+        m_result.recurLimit = 0;
+        m_result.recurDone = 0;
     }
     m_result.priority = m_priority->currentData().toInt();
     m_result.project = m_project->currentData().toString();

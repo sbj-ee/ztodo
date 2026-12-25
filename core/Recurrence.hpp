@@ -47,4 +47,33 @@ struct Recurrence {
 // The regex matching a recurrence phrase inside free text (quick add).
 QString recurrencePattern();
 
+// Largest occurrence limit accepted (quick add, the edit dialog, stored values).
+inline constexpr int kMaxOccurrences = 999;
+
+// A repeat rule with an optional occurrence limit, as typed in quick add or in
+// the edit dialog's Repeat field:
+//   every day for 7 times | every day 7 times | every day for 7 occurrences
+//   every day x7 | every day x 7 | every day ×7
+//   every day for 7 days | every week for 4 weeks | every month 3 months
+//   weekdays for 5 days | weekdays 5 times
+// A unit word counts only when it matches the rule (days for daily, weekday
+// and named-day rules; weeks for weekly; months; years) and the rule steps by
+// one unit, so "every 2 days for 6 days" stays ambiguous and is not a limit.
+// "weekdays" / "workdays" on their own are a rule only when a limit follows.
+struct RepeatSpec {
+    bool valid = false; // the rule parses
+    QString rule;       // the rule as typed, without the limit
+    Recurrence recurrence;
+    int limit = 0; // occurrences in all; 0 = no limit
+    static RepeatSpec parse(const QString &text);
+};
+
+// The limit phrase at the start of `after`, which follows the rule `r` in the
+// text. Returns its length in `after` (0 = none) and the count.
+int matchOccurrenceLimit(const QString &after, const Recurrence &r, int *count);
+
+// "2/7": the occurrence an open count-limited task is on (completed + 1) of
+// its limit. Empty when the task has no limit or doesn't repeat.
+QString occurrenceProgress(const QString &recur, int limit, int done);
+
 } // namespace ztodo

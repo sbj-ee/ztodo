@@ -54,6 +54,11 @@ struct Task {
     QDate dueDate;      // invalid = no date
     QTime dueTime;      // invalid = all day
     QString recur;      // "every week", ... (Recurrence.hpp); empty = once
+    // (1.1.0) Occurrence limit of a recurring task: recurLimit occurrences in
+    // all (0 = no limit), of which recurDone are completed. The task is on
+    // occurrence recurDone + 1. Read as 0 when the task doesn't repeat.
+    int recurLimit = 0;
+    int recurDone = 0;
     bool done = false;
     QDateTime doneAt;
     QDateTime created;
@@ -61,6 +66,11 @@ struct Task {
 
     bool hasDue() const { return dueDate.isValid(); }
     QString dueString() const; // "2026-11-12" or "2026-11-12T17:00"
+    // Has a valid repeat rule and an occurrence limit.
+    bool countLimited() const;
+    // "2/7": the occurrence a count-limited task is on, of its limit ("7/7"
+    // once it is finished); empty when it has no limit.
+    QString occurrenceProgress() const;
 };
 
 // One completion of a task (kind "completion"), written alongside the task's
@@ -125,7 +135,10 @@ public:
     QString addProject(const QString &name, const QString &color = {});
     QString addLabel(const QString &name, const QString &color = {});
     bool setTaskFields(const QString &id, const QJsonObject &fields) { return put(QStringLiteral("task"), id, fields); }
-    // Completes a task: a recurring one moves to its next date instead.
+    // Completes a task: a recurring one moves to its next date instead. A
+    // count-limited one also counts the occurrence, and completing its last
+    // occurrence marks it done. Reopening a count-limited task that finished
+    // its last occurrence puts it back on that occurrence.
     // Returns the fields that were changed with their previous values (undo).
     // Completing also writes a Completion record; reopening tombstones the
     // task's latest one. `other` (optional) receives the undo entries for
