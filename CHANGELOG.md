@@ -6,7 +6,25 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
-## 1.1.0 — 2026-12-25
+## 1.1.1 — unreleased
+
+### Fixed
+- Clearing the search box returns each window to the view that window was showing before the search.
+- Changing a subtask's project in the Edit Task dialog detaches it from a parent in another project, as moving it with Move To does. Its own subtasks still move with it.
+- Switching the data folder starts the clock from the new folder's changes, not from the previous folder's latest timestamp.
+- Tasks that tie on priority, time and manual order are listed in the same order on every device (ties are broken by id).
+- Reopening a finished count-limited task by raising its occurrence limit clears its completion time, as reopening it normally does.
+- If a new task can't be saved, the project and labels that quick add had just created for it are removed again.
+- Pressing Sync Now (F5) again restarts the reloads that follow it instead of scheduling more.
+
+### Security
+- The updater downloads at most 64 KiB of `SHA256SUMS` and 4 KiB of `SHA256SUMS.minisig`, the limits the installer already applies, and reads no more than that back into memory.
+- The test-only overrides for the update download host and signing key are no longer built into release builds.
+
+### Changed
+- Deleting a project asks for confirmation with its open and completed tasks counted separately, for example "its 2 open tasks and 1 completed task".
+- docs/STORAGE.md notes that the log is also compacted every 6 hours while ztodo runs, and the comment on `Op::kind` lists `completion`.
+
 
 ### Added
 - **Repeating tasks can end after a set number of occurrences**, for example a daily "morning checks" for a week of on-call. In quick add, put the limit right after the repeat rule: `every day for 7 times`, `every day 7 times`, `every day for 7 occurrences`, `every day x7` (`x 7`, `×7`), or a matching unit such as `every day for 7 days`, `every week for 4 weeks`, `every month for 3 months` and `weekdays for 5 days`. The preview shows it next to the rule (`↻ every day · 7 times`).

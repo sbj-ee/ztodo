@@ -247,24 +247,25 @@ bool isTrustedReleasePageUrl(const QString &url)
         && u.path().startsWith(QLatin1String("/sbj-ee/ztodo/releases/"));
 }
 
-namespace {
-QString &assetBaseForTests()
+// Test override of the trusted asset host. The default (empty: github.com
+// only) is a weak definition, so it is used unless a test binary links its
+// own strong definition (tests/tst_update.cpp, which also defines
+// setReleaseAssetBaseForTests()). The shipped library exports no setter.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::weak, gnu::noinline]]
+#endif
+QString testReleaseAssetBase()
 {
-    static QString base;
-    return base;
+    return {};
 }
 
+namespace {
 bool isPlainPathSegment(const QString &s)
 {
     static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9._~+-]+$"));
     return ok.match(s).hasMatch() && s != QLatin1String(".") && s != QLatin1String("..");
 }
 } // namespace
-
-void setReleaseAssetBaseForTests(const QString &base)
-{
-    assetBaseForTests() = base;
-}
 
 bool isTrustedAssetUrl(const QString &url, const QString &tag, const QString &name)
 {
@@ -276,7 +277,7 @@ bool isTrustedAssetUrl(const QString &url, const QString &tag, const QString &na
         return false;
     }
     const QString path = u.path(QUrl::FullyEncoded);
-    const QString &testBase = assetBaseForTests();
+    const QString &testBase = testReleaseAssetBase();
     if (!testBase.isEmpty()) {
         const QUrl b(testBase);
         return u.scheme() == b.scheme() && u.host() == b.host() && u.port() == b.port()
@@ -291,7 +292,7 @@ bool isTrustedAssetRedirect(const QUrl &url)
     if (!url.isValid() || !url.userInfo().isEmpty()) {
         return false;
     }
-    const QString &testBase = assetBaseForTests();
+    const QString &testBase = testReleaseAssetBase();
     if (!testBase.isEmpty()) {
         const QUrl b(testBase);
         if (url.scheme() == b.scheme() && url.host() == b.host() && url.port() == b.port()) {

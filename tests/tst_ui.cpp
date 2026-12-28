@@ -15,6 +15,7 @@
 #include <QFontInfo>
 #include <QComboBox>
 #include <QFontComboBox>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -27,6 +28,7 @@
 #include <QMessageBox>
 #include <QListWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTest>
 
 using namespace ztodo;
@@ -764,6 +766,155 @@ private slots:
                                         .arg(label->text(), label->objectName())));
             }
         }
+    }
+
+    // Each window returns to the view it was showing before its own search.
+    void searchReturnsEachWindowToItsOwnView()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "test-dev"));
+        MainWindow a(&store);
+        MainWindow b(&store);
+        auto *sa = a.findChild<QLineEdit *>("search");
+        auto *sb = b.findChild<QLineEdit *>("search");
+        QVERIFY(sa && sb);
+        a.setView(View{ViewKind::Upcoming, {}, {}});
+        b.setView(View{ViewKind::Inbox, {}, {}});
+        sa->setText("x");
+        QCOMPARE(a.view().kind, ViewKind::Search);
+        sb->setText("y");
+        QCOMPARE(b.view().kind, ViewKind::Search);
+        sa->clear();
+        QCOMPARE(a.view().kind, ViewKind::Upcoming);
+        sb->clear();
+        QCOMPARE(b.view().kind, ViewKind::Inbox);
+    }
+
+    // Saving a subtask into another project in the Edit dialog detaches it
+    // from its parent (as Move To does); its own subtasks move with it.
+    void saveTaskDetachesSubtaskFromParentInOtherProject()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "dev-a"));
+        MainWindow w(&store);
+        const QString work = store.addProject("Work");
+        const QString home = store.addProject("Home");
+        Task p;
+        p.title = "Parent";
+        p.project = work;
+        const QString pid = store.addTask(p);
+        Task c;
+        c.title = "Child";
+        c.parent = pid;
+        c.project = work;
+        const QString cid = store.addTask(c);
+        Task g;
+        g.title = "Grandchild";
+        g.parent = cid;
+        g.project = work;
+        const QString gid = store.addTask(g);
+
+        Task edited;
+        QVERIFY(store.task(cid, &edited));
+        edited.project = home;
+        w.saveTask(cid, edited);
+        Task t;
+        QVERIFY(store.task(cid, &t));
+        QCOMPARE(t.project, home);
+        QVERIFY(t.parent.isEmpty());
+        QVERIFY(store.task(gid, &t));
+        QCOMPARE(t.project, home);
+        QCOMPARE(t.parent, cid);
+        w.undo();
+        QVERIFY(store.task(cid, &t));
+        QCOMPARE(t.project, work);
+        QCOMPARE(t.parent, pid);
+        QVERIFY(store.task(gid, &t));
+        QCOMPARE(t.project, work);
+
+        // Moved to its parent's own project: still its subtask.
+        QVERIFY(store.task(cid, &edited));
+        edited.project = work;
+        w.saveTask(cid, edited);
+        QVERIFY(store.task(cid, &t));
+        QCOMPARE(t.parent, pid);
+    }
+
+    void raisingLimitClearsDoneAtOnReopen()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "test-dev"));
+        MainWindow w(&store);
+        Task t;
+        t.title = "checks";
+        t.recur = "every day";
+        t.dueDate = QDate::currentDate();
+        t.recurLimit = 2;
+        t.recurDone = 1;
+        const QString id = store.addTask(t);
+        Task n = t;
+        n.recurLimit = 1;
+        w.saveTask(id, n);
+        QVERIFY(store.task(id, &t));
+        QVERIFY(t.done);
+        QVERIFY(t.doneAt.isValid());
+        n = t;
+        n.recurLimit = 3;
+        w.saveTask(id, n);
+        QVERIFY(store.task(id, &t));
+        QVERIFY(!t.done);
+        QVERIFY(!t.doneAt.isValid());
+        w.undo();
+        QVERIFY(store.task(id, &t));
+        QVERIFY(t.done);
+        QVERIFY(t.doneAt.isValid());
+    }
+
+    void failedQuickAddLeavesNoNewProjectOrLabel()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "dev-a"));
+        MainWindow w(&store);
+        // This device's log can't be written: every write fails.
+        const QString log = data.path() + "/devices/dev-a.jsonl";
+        QFile seed(log);
+        QVERIFY(seed.open(QIODevice::WriteOnly));
+        seed.close();
+        QVERIFY(QFile::setPermissions(log, QFileDevice::ReadOwner));
+        QSignalSpy errors(&store, &Store::error);
+        const QString id = w.addFromText("Buy milk #Errands @shop");
+        QVERIFY(QFile::setPermissions(log, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        QVERIFY(id.isEmpty());
+        QVERIFY(!errors.isEmpty());
+        QCOMPARE(store.projects().size(), 0);
+        QCOMPARE(store.labels().size(), 0);
+        QCOMPARE(store.tasks().size(), 0);
+    }
+
+    void repeatedSyncNowCoalescesReloads()
+    {
+        QTemporaryDir data;
+        Store store;
+        QVERIFY(store.open(data.path(), "test-dev"));
+        MainWindow w(&store);
+        auto active = [&w] {
+            int n = 0;
+            for (QTimer *t : w.findChildren<QTimer *>()) {
+                n += t->isActive() && t->isSingleShot() ? 1 : 0;
+            }
+            return n;
+        };
+        const int before = active();
+        w.runSyncCommand();
+        const int once = active();
+        w.runSyncCommand();
+        w.runSyncCommand();
+        QCOMPARE(active(), once);
+        QVERIFY(once >= before + 3); // the delayed reloads are pending
     }
 };
 

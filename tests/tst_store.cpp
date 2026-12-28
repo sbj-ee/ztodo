@@ -8,7 +8,10 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QDateTime>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1072,6 +1075,38 @@ private slots:
         a.addTask(simple("ping"));
         QTRY_VERIFY_WITH_TIMEOUT(spy.count() > 0, 3000);
         QCOMPARE(b.tasks().size(), 1);
+    }
+
+    void closeResetsClockForNextFolder()
+    {
+        // Folder A has seen a timestamp ahead of the wall clock. After
+        // switching to folder B, B's writes use B's own clock, not A's.
+        QTemporaryDir a;
+        QTemporaryDir b;
+        const qint64 wall = QDateTime::currentMSecsSinceEpoch();
+        const qint64 ahead = wall + 60 * 60 * 1000; // an hour ahead, within the allowed lead
+        {
+            Store seed;
+            seed.setClockForTests([ahead] { return ahead; });
+            QVERIFY(seed.open(a.path(), "dev-seed"));
+            QVERIFY(!seed.addTask(simple("ahead")).isEmpty());
+        }
+        Store s;
+        s.setClockForTests([wall] { return wall; });
+        QVERIFY(s.open(a.path(), "dev-a"));
+        QVERIFY(!s.addTask(simple("in a")).isEmpty());
+        s.close();
+        QVERIFY(s.open(b.path(), "dev-a"));
+        QVERIFY(!s.addTask(simple("in b")).isEmpty());
+
+        QFile f(b.path() + "/devices/dev-a.jsonl");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = f.readAll().trimmed().split('\n');
+        QVERIFY(!lines.isEmpty());
+        for (const QByteArray &line : lines) {
+            const qint64 ts = QJsonDocument::fromJson(line).object().value("ts").toInteger();
+            QVERIFY2(ts < ahead, qPrintable(QStringLiteral("ts %1 kept folder A's clock").arg(ts)));
+        }
     }
 };
 

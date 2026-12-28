@@ -178,6 +178,17 @@ MainWindow::MainWindow(Store *store, QWidget *parent)
     m_syncTimer->setSingleShot(true);
     m_syncTimer->setInterval(5000);
     connect(m_syncTimer, &QTimer::timeout, this, &MainWindow::runSyncCommand);
+    for (int ms : {0, 4000, 15000, 45000}) {
+        auto *timer = new QTimer(this);
+        timer->setSingleShot(true);
+        timer->setInterval(ms);
+        connect(timer, &QTimer::timeout, this, [this] {
+            if (m_store->reload()) {
+                refresh();
+            }
+        });
+        m_syncReloadTimers << timer;
+    }
     // The date rolls over at midnight: Today / Upcoming / overdue change.
     m_midnight = new QTimer(this);
     m_midnight->setInterval(60000);
@@ -202,14 +213,14 @@ MainWindow::MainWindow(Store *store, QWidget *parent)
     connect(m_quick, &QLineEdit::textChanged, this, &MainWindow::updateQuickPreview);
     m_quick->installEventFilter(this);
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString &t) {
-        static View before;
+        // Per window, not a function-static shared by every MainWindow.
         if (!t.trimmed().isEmpty()) {
             if (m_view.kind != ViewKind::Search) {
-                before = m_view;
+                m_beforeSearch = m_view;
             }
             setView(View{ViewKind::Search, {}, t});
         } else if (m_view.kind == ViewKind::Search) {
-            setView(before);
+            setView(m_beforeSearch);
         }
     });
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it) {
@@ -541,6 +552,15 @@ QString MainWindow::addFromText(const QString &text)
     }
     const QString id = m_store->addTask(t);
     if (id.isEmpty()) {
+        // The task wasn't written: don't leave the projects and labels that
+        // were just created for it behind as orphans.
+        if (!changes.isEmpty()) {
+            m_store->beginBatch();
+            for (const Change &c : std::as_const(changes)) {
+                m_store->remove(c.kind, c.id);
+            }
+            m_store->endBatch();
+        }
         return {};
     }
     changes << Change{kTask, id, {{QStringLiteral("deleted"), true}}};
@@ -664,6 +684,7 @@ void MainWindow::saveTask(const QString &id, const Task &n)
             f.insert(QStringLiteral("doneAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
         } else if (reopen) {
             f.insert(QStringLiteral("done"), false);
+            f.insert(QStringLiteral("doneAt"), QString()); // as Store::complete() does on reopen
         }
     }
     if (n.priority != t.priority) {
@@ -671,6 +692,13 @@ void MainWindow::saveTask(const QString &id, const Task &n)
     }
     if (n.project != t.project) {
         f.insert(QStringLiteral("project"), n.project);
+        // Moved out of its parent's project: no longer a subtask there, as
+        // when it is moved with the context menu's Move To.
+        if (!t.parent.isEmpty()) {
+            if (Task par; m_store->task(t.parent, &par) && par.project != n.project) {
+                f.insert(QStringLiteral("parent"), QString());
+            }
+        }
     }
     if (n.labels != t.labels) {
         f.insert(QStringLiteral("labels"), QJsonArray::fromStringList(n.labels));
@@ -927,12 +955,10 @@ void MainWindow::runSyncCommand()
         }
     }
     // Pick up what the sync (or Box Drive) brings in, now and a bit later.
-    for (int ms : {0, 4000, 15000, 45000}) {
-        QTimer::singleShot(ms, this, [this] {
-            if (m_store->reload()) {
-                refresh();
-            }
-        });
+    // The timers belong to this window and restart on a repeated Sync Now
+    // (F5), so pressing it again doesn't pile up more reloads.
+    for (QTimer *timer : std::as_const(m_syncReloadTimers)) {
+        timer->start();
     }
     updateStatus();
 }

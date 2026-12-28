@@ -3,6 +3,8 @@
 
 #include <QTest>
 
+#include <algorithm>
+
 using namespace ztodo;
 
 static const QDate kToday(2026, 11, 12);
@@ -126,6 +128,23 @@ private slots:
         c.doneAt = QDateTime(kToday.addDays(-1), QTime(10, 0));
         QCOMPARE(shape(buildRows({a, b, c}, {ViewKind::Completed, {}, {}}, kToday)),
                  (QStringList{"[Thu Nov 12 · Today]", "second", "first", "[Wed Nov 11 · Yesterday]", "yesterday"}));
+    }
+
+    void priorityTiesBreakOnId()
+    {
+        // Same priority, no time, same manual order: the id decides, whatever
+        // the input order (std::sort is not stable).
+        QList<Task> tasks;
+        for (const char *id : {"t3", "t1", "t2"}) {
+            Task t = mk(id, QString("task ") + id, 5);
+            t.priority = 2;
+            t.dueDate = kToday;
+            tasks << t;
+        }
+        const QStringList expected{"task t1", "task t2", "task t3"};
+        QCOMPARE(shape(buildRows(tasks, {ViewKind::Today, {}, {}}, kToday)), (QStringList{"[Thu Nov 12 · Today]"} + expected));
+        std::reverse(tasks.begin(), tasks.end());
+        QCOMPARE(shape(buildRows(tasks, {ViewKind::Today, {}, {}}, kToday)), (QStringList{"[Thu Nov 12 · Today]"} + expected));
     }
 };
 

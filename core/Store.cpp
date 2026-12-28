@@ -225,6 +225,9 @@ void Store::close()
     m_entities.clear();
     m_maxOrder.clear();
     m_stamps.clear();
+    // The hybrid clock follows the folder's logs: the next open() reads the
+    // new folder's timestamps, without this folder's high-water mark.
+    m_clock = 0;
     ++m_revision;
 }
 

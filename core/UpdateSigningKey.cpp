@@ -9,27 +9,28 @@
 
 namespace ztodo {
 
+// Test override of the signing key. Weak default (empty: the built-in key),
+// replaced by the test binary's strong definition (tests/tst_update.cpp,
+// which also defines setUpdateSigningPublicKeyForTests()). The shipped
+// library exports no setter.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::weak, gnu::noinline]]
+#endif
+QString testUpdateSigningPublicKey()
+{
+    return {};
+}
+
 namespace {
 constexpr const char kUpdateSigningPublicKey[] = "RWQfb7N3uguWMhJ7jsE/Z0hZ7pDWHQ9OEeWSBTlN/R5bxQ8HWSMxp/l9";
-
-QString &testKey()
-{
-    static QString k;
-    return k;
-}
 } // namespace
 
 QString updateSigningPublicKey()
 {
-    if (!testKey().isEmpty()) {
-        return testKey();
+    if (!testUpdateSigningPublicKey().isEmpty()) {
+        return testUpdateSigningPublicKey();
     }
     return QString::fromLatin1(kUpdateSigningPublicKey);
-}
-
-void setUpdateSigningPublicKeyForTests(const QString &base64)
-{
-    testKey() = base64;
 }
 
 } // namespace ztodo

@@ -270,7 +270,13 @@ void UpdateDownloader::fetch(const ReleaseAsset &asset, const QString &path)
 
 qint64 UpdateDownloader::limitFor(const ReleaseAsset &asset)
 {
-    return asset.size > 0 ? std::min(asset.size, kMaxAssetBytes) : kMaxAssetBytes;
+    qint64 cap = kMaxAssetBytes;
+    if (asset.name == QLatin1String("SHA256SUMS")) {
+        cap = kMaxSumsBytes;
+    } else if (asset.name == QLatin1String("SHA256SUMS.minisig")) {
+        cap = kMaxSignatureBytes;
+    }
+    return asset.size > 0 ? std::min(asset.size, cap) : cap;
 }
 
 bool UpdateDownloader::writeChunk(const QByteArray &data)
@@ -380,12 +386,16 @@ void UpdateDownloader::onFinished()
         return;
     }
     m_file->close();
-    auto readBack = [](const QString &path) {
+    // Never reads more than maxBytes into memory, even if the file grew.
+    auto readBack = [](const QString &path, qint64 maxBytes) {
         QFile f(path);
-        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        if (!f.open(QIODevice::ReadOnly) || f.size() > maxBytes) {
+            return QByteArray();
+        }
+        return f.read(maxBytes);
     };
     if (m_stage == 1) {
-        m_sumsBytes = readBack(m_file->fileName());
+        m_sumsBytes = readBack(m_file->fileName(), kMaxSumsBytes);
         m_stage = 2;
         fetch(m_sig, QDir(m_dir).filePath(m_sig.name));
         return;
@@ -398,7 +408,7 @@ void UpdateDownloader::onFinished()
             fail(QStringLiteral("The built-in update-signing key is invalid (%1), so nothing was installed.").arg(keyError));
             return;
         }
-        const MinisignResult sig = verifyMinisign(m_sumsBytes, readBack(m_file->fileName()), *key);
+        const MinisignResult sig = verifyMinisign(m_sumsBytes, readBack(m_file->fileName(), kMaxSignatureBytes), *key);
         if (!sig.ok) {
             m_sumsBytes.clear();
             fail(QStringLiteral("The release's SHA256SUMS signature is not valid (%1), so nothing was downloaded "

@@ -22,7 +22,10 @@ bool byPriority(const Task &a, const Task &b)
     if (a.dueTime != b.dueTime) {
         return a.dueTime < b.dueTime;
     }
-    return a.order < b.order;
+    if (a.order != b.order) {
+        return a.order < b.order;
+    }
+    return a.id < b.id; // equal keys: same order on every device, as in Store::ensureCache()
 }
 
 bool byDue(const Task &a, const Task &b)

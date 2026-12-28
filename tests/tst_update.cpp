@@ -25,6 +25,35 @@
 #include <sys/stat.h>
 #endif
 
+// The library's test hooks are weak defaults; the test binary supplies the
+// strong definitions, so release builds carry no setter.
+namespace ztodo {
+namespace {
+QString g_testAssetBase;
+QString g_testSigningKey;
+} // namespace
+
+QString testReleaseAssetBase()
+{
+    return g_testAssetBase;
+}
+
+void setReleaseAssetBaseForTests(const QString &base)
+{
+    g_testAssetBase = base;
+}
+
+QString testUpdateSigningPublicKey()
+{
+    return g_testSigningKey;
+}
+
+void setUpdateSigningPublicKeyForTests(const QString &base64)
+{
+    g_testSigningKey = base64;
+}
+} // namespace ztodo
+
 using namespace ztodo;
 
 namespace {
@@ -440,6 +469,44 @@ private slots:
         QVERIFY(!UpdatePolicy::shouldOffer(r, "0.1.0", st, false));
         QVERIFY(UpdatePolicy::shouldOffer(r, "0.1.0", st, true));
         QVERIFY(!UpdatePolicy::shouldOffer(r, "0.3.0", st, true));
+    }
+
+    void metadataDownloadsAreCapped()
+    {
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"SHA256SUMS", "u", 0}), UpdateDownloader::kMaxSumsBytes);
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"SHA256SUMS", "u", qint64(1) << 30}),
+                 UpdateDownloader::kMaxSumsBytes);
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"SHA256SUMS", "u", 100}), qint64(100));
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"SHA256SUMS.minisig", "u", 0}),
+                 UpdateDownloader::kMaxSignatureBytes);
+        QCOMPARE(UpdateDownloader::limitFor(ReleaseAsset{"SHA256SUMS.minisig", "u", qint64(1) << 30}),
+                 UpdateDownloader::kMaxSignatureBytes);
+
+        // A SHA256SUMS larger than 64 KiB is refused even if the release lists no size.
+        MockReleaseServer server;
+        QVERIFY(server.listen());
+        TestSigner signer;
+        setUpdateSigningPublicKeyForTests(signer.publicKey());
+        setReleaseAssetBaseForTests(server.base());
+        ReleaseInfo r = serveRelease(server, signer, QByteArray(1024, 'p'));
+        for (ReleaseAsset &a : r.assets) {
+            if (a.name == QLatin1String("SHA256SUMS")) {
+                a.size = 0;
+                server.files[QStringLiteral("/download/") + r.tag + QStringLiteral("/SHA256SUMS")] =
+                    QByteArray(UpdateDownloader::kMaxSumsBytes + 1, 'x');
+            }
+        }
+        QTemporaryDir dir;
+        UpdateDownloader dl;
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        dl.start(r, dir.path());
+        const bool finished = done.wait(10000);
+        setReleaseAssetBaseForTests({});
+        setUpdateSigningPublicKeyForTests({});
+        QVERIFY(finished);
+        QVERIFY(!done.at(0).at(0).toBool());
+        const QString error = done.at(0).at(2).toString();
+        QVERIFY2(error.contains(QStringLiteral("larger than")), qPrintable(error));
     }
 };
 
