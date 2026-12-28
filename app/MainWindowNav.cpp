@@ -186,18 +186,30 @@ void MainWindow::renameEntity(const QString &kind, const QString &id)
 void MainWindow::deleteProject(const QString &id)
 {
     QStringList ids;
+    int open = 0;
+    int completed = 0;
     for (const Task &t : m_store->tasks()) {
         if (t.project == id) {
             ids << t.id;
+            (t.done ? completed : open) += 1;
         }
     }
+    // Name open and completed tasks separately: the sidebar counts open ones only.
+    auto countText = [](int n, const QString &kind) {
+        return QStringLiteral("%1 %2 %3").arg(n).arg(kind, n == 1 ? QStringLiteral("task") : QStringLiteral("tasks"));
+    };
+    QStringList parts;
+    if (open > 0) {
+        parts << countText(open, QStringLiteral("open"));
+    }
+    if (completed > 0) {
+        parts << countText(completed, QStringLiteral("completed"));
+    }
     const QString name = m_store->projectName(id);
-    if (QMessageBox::question(this, QStringLiteral("Delete Project"),
-                              ids.isEmpty() ? QStringLiteral("Delete the project %1?").arg(quoted(name))
-                                            : QStringLiteral("Delete the project %1 and its %2 task(s)?")
-                                                  .arg(quoted(name))
-                                                  .arg(ids.size()))
-        != QMessageBox::Yes) {
+    const QString question = parts.isEmpty()
+        ? QStringLiteral("Delete the project %1?").arg(quoted(name))
+        : QStringLiteral("Delete the project %1 and its %2?").arg(quoted(name), parts.join(QStringLiteral(" and ")));
+    if (QMessageBox::question(this, QStringLiteral("Delete Project"), question) != QMessageBox::Yes) {
         return;
     }
     QList<Change> changes{Change{kProject, id, {{QStringLiteral("deleted"), false}}}};

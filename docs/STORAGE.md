@@ -75,7 +75,8 @@ delete syncs like any other change and can be undone.
 
 ## Compaction
 
-At startup, if this device's log is over 256 KB, ztodo rewrites it without the
+At startup, and every 6 hours while ztodo runs, if this device's log is over
+256 KB, ztodo rewrites it without the
 changes that a newer change (from any device) has replaced. A change is only
 dropped once its replacement has been read, so the merged state never changes.
 The log is written with an atomic rename.

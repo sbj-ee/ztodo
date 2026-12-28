@@ -7,6 +7,7 @@
 #include "Views.hpp"
 
 #include <QJsonObject>
+#include <QList>
 #include <QMainWindow>
 
 class QLabel;
@@ -87,6 +88,7 @@ private:
 
     Store *m_store;
     View m_view;
+    View m_beforeSearch; // the view search was started from, restored when it is cleared
     QListWidget *m_nav = nullptr; // null until the constructor builds it (changeEvent can fire earlier)
     QListWidget *m_list = nullptr;
     QLineEdit *m_quick;
@@ -98,6 +100,7 @@ private:
     QPushButton *m_undoButton;
     TaskDelegate *m_delegate;
     QTimer *m_syncTimer;
+    QList<QTimer *> m_syncReloadTimers; // reloads after a sync, restarted by each Sync Now
     QTimer *m_notifyTimer;
     QTimer *m_midnight;
     QTimer *m_remindTimer;

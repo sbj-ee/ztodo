@@ -76,6 +76,10 @@ public:
     // No asset may be larger than this, and none larger than the size the
     // release lists for it (GitHub's "size" is exact).
     static constexpr qint64 kMaxAssetBytes = qint64(512) * 1024 * 1024;
+    // SHA256SUMS and its signature are read into memory, and the root helper
+    // refuses larger ones (UpdateInstall.cpp): the same caps apply here.
+    static constexpr qint64 kMaxSumsBytes = 64 * 1024;
+    static constexpr qint64 kMaxSignatureBytes = 4 * 1024;
     // Most bytes accepted for `asset`.
     static qint64 limitFor(const ReleaseAsset &asset);
     // After a successful finished(): the package's SHA-256 from the signed
