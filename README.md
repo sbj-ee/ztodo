@@ -18,7 +18,7 @@ Current release: **1.1.2**
 - **Quick add** in plain words, Todoist style. Type and press Enter:
   `Call mom tomorrow 5pm p1 #Family @phone`,
   `Standup every weekday 9:30am #Work`, `Pay rent every 1st p2 @bills`.
-  A preview under the box shows what was recognised before you press Enter.
+  A preview under the box shows what was recognized before you press Enter.
   - Dates: `today`, `tomorrow`, `fri`, `next mon`, `next week`, `in 3 days`,
     `nov 20`, `12/24`, `2027-01-05`, `eom`
   - Times: `5pm`, `9:30am`, `at 17:00`, `noon`
@@ -32,7 +32,7 @@ Current release: **1.1.2**
 - **Views:** Inbox, Today (overdue first), Upcoming (grouped by day), Completed,
   each project and label, and search (Ctrl+F) over titles and notes.
 - **Tasks** have notes, a due date and optional time, a repeat rule, priority
-  (coloured circle), project, labels and subtasks. Completing a recurring task
+  (colored circle), project, labels and subtasks. Completing a recurring task
   moves it to its next date. A repeating task can end after a number of
   occurrences (Edit Task → End after); completing its last occurrence completes it.
 - **Keyboard:** Q or Ctrl+N quick add · Space complete · Enter edit ·
