@@ -6,6 +6,11 @@ All notable changes to ztodo. The version is the single
 are tagged `vX.Y.Z`, built and published by `.github/workflows/release.yml`,
 and signed with minisign (see [docs/RELEASING.md](docs/RELEASING.md)).
 
+## 1.1.3 — 2026-12-31
+
+### Changed
+- macOS release DMGs and the app inside them are signed with an Apple Developer ID certificate and notarized by Apple. The release fails if any required Apple signing secret is missing; minisign signing and the in-app updater are unchanged. There are no app feature changes.
+
 ## 1.1.2 — 2026-12-28
 
 ### Fixed

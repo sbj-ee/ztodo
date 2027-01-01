@@ -44,6 +44,22 @@ elif [[ "$bid" != "ee.sbj.ztodo" ]]; then
   echo "UNEXPECTED CFBundleIdentifier='$bid' (expected ee.sbj.ztodo)"
   hits=$((hits + 1))
 fi
+# Signing creates Contents/_CodeSignature, and stapler adds the notarization
+# ticket as Contents/CodeResources. The initial ad-hoc bundle has no ticket.
+ticket="$app/Contents/CodeResources"
+if [[ -e "$ticket" || -L "$ticket" ]]; then
+  if [[ ! -f "$ticket" || -L "$ticket" ]]; then
+    echo "Contents/CodeResources must be a regular file"
+    hits=$((hits + 1))
+  fi
+fi
+signature="$app/Contents/_CodeSignature"
+if [[ -e "$signature" || -L "$signature" ]]; then
+  if [[ ! -d "$signature" || -L "$signature" ]]; then
+    echo "Contents/_CodeSignature must be a directory"
+    hits=$((hits + 1))
+  fi
+fi
 # libsodium must be bundled (update signature checks).
 if ! find "$app/Contents/Frameworks" -maxdepth 1 -name 'libsodium*.dylib' | grep -q .; then
   echo "MISSING Contents/Frameworks/libsodium*.dylib"
