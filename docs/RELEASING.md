@@ -9,6 +9,10 @@
    Release. Without the signing secrets, or with no public key in the source,
    the publish job stops and nothing is released.
 
+The macOS release is also signed with an Apple Developer ID certificate and
+notarized using six repository-level secrets. The workflow fails if any of them
+is missing. See [Apple Developer ID signing (maintainers)](../README.md#apple-developer-id-signing-maintainers).
+
 ## Signing key (one-time setup)
 
 ztodo is set up with **the same minisign key as zterminal** (key ID

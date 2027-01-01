@@ -7,11 +7,11 @@ A [Todoist](https://todoist.com)-style to-do app for **Linux (amd64)** and
 folder on **Box**, so every Mac and Linux machine you use sees the same list,
 with no account or server besides Box.
 
-**1.1.2** — Inbox, Today, Upcoming, projects, labels, priorities, subtasks,
+**1.1.3** — Inbox, Today, Upcoming, projects, labels, priorities, subtasks,
 recurring tasks, natural-language quick add, search, undo, due-time reminders, productivity stats, light and dark themes, and
-signed in-app updates. The version is shown in the window title (`ztodo 1.1.2 — Today`). Release history: [CHANGELOG.md](CHANGELOG.md).
+signed in-app updates. The version is shown in the window title (`ztodo 1.1.3 — Today`). Release history: [CHANGELOG.md](CHANGELOG.md).
 
-Current release: **1.1.2**
+Current release: **1.1.3**
 
 ## Features
 
@@ -111,8 +111,12 @@ Download from the [latest release](https://github.com/sbj-ee/ztodo/releases/late
 
 - **Linux (Debian/Ubuntu, amd64):** `sudo apt install ./ztodo_<version>_amd64.deb`
 - **macOS (Apple Silicon, 14+):** open `ztodo-<version>-Darwin.dmg` and drag
-  `ztodo.app` to Applications. The app is ad-hoc signed, not notarized, so
-  macOS blocks the first launch:
+  `ztodo.app` to Applications and open it. Starting with 1.1.3, both the
+  DMG and `ztodo.app` are signed with an Apple Developer ID certificate and
+  notarized by Apple, so macOS opens the app normally. Intel Macs are not supported.
+
+  Older releases (1.1.2 and earlier) are ad-hoc signed and not notarized. If
+  macOS blocks one of those on first launch:
   - **macOS 15 (Sequoia) and later:** open ztodo once and dismiss the warning,
     then go to **System Settings → Privacy & Security**, scroll to the message
     about ztodo, click **Open Anyway** and confirm. Right-click → Open no
@@ -121,8 +125,6 @@ Download from the [latest release](https://github.com/sbj-ee/ztodo/releases/late
     **Open** again.
   - Or, from a terminal on any version:
     `xattr -dr com.apple.quarantine /Applications/ztodo.app`
-
-  You only need to do this once. In-app updates don't trigger the warning again.
 
 To check a download by hand:
 
@@ -169,6 +171,64 @@ cd build && cpack -G DragNDrop     # ztodo-<version>-Darwin.dmg
 
 Bump `project(ztodo VERSION …)` in `CMakeLists.txt`, add a `CHANGELOG.md`
 entry, then tag `vX.Y.Z`. See [docs/RELEASING.md](docs/RELEASING.md).
+
+### Apple Developer ID signing (maintainers)
+
+Add the six secrets below as **repository secrets** in `sbj-ee/ztodo`, under
+**Settings → Secrets and variables → Actions → Repository secrets**. Do not add
+them to the GitHub `release` environment; that environment remains unchanged for
+minisign. If any Apple secret is missing, the release workflow fails before
+building the macOS package and names the missing secrets. Nothing is published.
+A signing, notarization, stapling, or Gatekeeper check failure also fails the
+release. Pull request and branch CI builds only use ad-hoc signing and do not
+need these secrets.
+
+| Secret | Format |
+| --- | --- |
+| `MACOS_CERT_P12_BASE64` | Base64 of a Developer ID Application certificate and its private key, exported as a `.p12` file |
+| `MACOS_CERT_PASSWORD` | The password chosen when exporting that `.p12` file |
+| `APPLE_TEAM_ID` | The 10-character Apple Developer Team ID |
+| `ASC_KEY_ID` | The App Store Connect API key ID |
+| `ASC_ISSUER_ID` | The App Store Connect issuer ID (a UUID) |
+| `ASC_KEY_P8_BASE64` | Base64 of the downloaded `AuthKey_XXXX.p8` file |
+
+To create them:
+
+1. In the Apple Developer account, create a **Developer ID Application**
+   certificate if you do not already have one, and install it in the login
+   keychain.
+2. In Keychain Access, open **login**, select **My Certificates**, expand the
+   Developer ID Application certificate so its private key is included, and
+   export it as a `.p12` file with a password. That password is
+   `MACOS_CERT_PASSWORD`.
+3. Encode the `.p12` file and copy the result:
+
+   ```sh
+   base64 -i cert.p12 | pbcopy
+   ```
+
+   Save it as `MACOS_CERT_P12_BASE64`.
+4. The Team ID is shown under Membership details in the Apple Developer
+   account. Save it as `APPLE_TEAM_ID`.
+5. In App Store Connect, open **Users and Access > Integrations > App Store
+   Connect API**, and create a key with the **Developer** role. Download the
+   `AuthKey_XXXX.p8` file. Apple lets you download it only once. The key ID is
+   `ASC_KEY_ID`, and the issuer ID on that page is `ASC_ISSUER_ID`.
+6. Encode the `.p8` file and save it as `ASC_KEY_P8_BASE64`:
+
+   ```sh
+   base64 -i AuthKey_XXXX.p8 | pbcopy
+   ```
+
+The workflow imports the certificate into a temporary keychain, signs the
+bundled libraries, Qt plugins, frameworks, and the app inside-out with the
+hardened runtime, signs the DMG, submits the app and the DMG to Apple's notary
+service, staples the tickets, and checks the result with `stapler` and
+`spctl` before publishing. It then deletes the temporary keychain and the
+decoded key files. The minisign signature on `SHA256SUMS` is unchanged, and
+the checksums are computed after stapling, so they match the published DMG.
+
+The app is signed with the hardened runtime and no additional entitlements.
 
 ## License
 
